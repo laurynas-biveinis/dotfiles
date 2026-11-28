@@ -1,11 +1,12 @@
 """Unit tests for the xml2qif_suggest config-file locating and rewrite layer.
 
 Covers find_section_insert_index / find_section_span (locating a section in the
-config text under both the column-0 regex and configparser grammars) and
+config text under both the column-0 regex and configparser grammars),
 insert_rule_after_section / replace_rule_section (the atomic rewrites of
 ~/.xml2qifrc, whose edge cases would otherwise only surface after the original
-file is gone). The suggestion parsing, validation, and integration tests live in
-test_xml2qif_suggest.
+file is gone), and write_config_atomically (their shared write-then-rename
+step, including temp-file cleanup on failure). The suggestion parsing,
+validation, and integration tests live in test_xml2qif_suggest.
 """
 
 import configparser
@@ -14,6 +15,7 @@ import os
 import shutil
 import tempfile
 import unittest
+import unittest.mock
 
 from xml2qif_test_utils import (
     COMMENTED_CONFIG_TEXT,
@@ -203,6 +205,56 @@ class ScratchConfigTestCase(unittest.TestCase):
     def _read_config(self):
         """Read the scratch config back as text."""
         return read_text(self.config_path)
+
+
+class WriteConfigAtomicallyTest(ScratchConfigTestCase):
+    """Failure-path tests for atomic config replacement."""
+
+    NEW_TEXT = "new config text\n"
+
+    def _assert_no_temp_file_left(self):
+        """Assert that the config is the only file in its directory."""
+        self.assertEqual(
+            os.listdir(os.path.dirname(self.config_path)),
+            [os.path.basename(self.config_path)],
+        )
+
+    def _assert_interrupted_write(self, replace_side_effect, expected_text):
+        """Write NEW_TEXT with os.replace interrupted as given, then assert the
+        KeyboardInterrupt propagates and only the expected config remains."""
+        self._write_config(CONFIG_TEXT)
+        with (
+            unittest.mock.patch.object(
+                SUGGEST.os, "replace", side_effect=replace_side_effect
+            ),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            SUGGEST.write_config_atomically(self.config_path, self.NEW_TEXT)
+        self._assert_no_temp_file_left()
+        self.assertEqual(self._read_config(), expected_text)
+
+    def test_encoding_failure_removes_temp_file_and_preserves_config(self):
+        """A lone surrogate fails UTF-8 encoding after the temp file exists."""
+        self._write_config(CONFIG_TEXT)
+        with self.assertRaises(UnicodeEncodeError):
+            SUGGEST.write_config_atomically(self.config_path, "\ud800")
+        self._assert_no_temp_file_left()
+        self.assertEqual(self._read_config(), CONFIG_TEXT)
+
+    def test_interrupt_before_rename_removes_temp_file_and_preserves_config(self):
+        """Interrupts bypass Exception handlers but still require temp cleanup."""
+        self._assert_interrupted_write(KeyboardInterrupt, CONFIG_TEXT)
+
+    def test_interrupt_after_rename_propagates_and_keeps_new_config(self):
+        """A SIGINT during os.replace surfaces only after the rename, so the
+        cleanup must tolerate the missing temp file, not raise FileNotFoundError."""
+        real_replace = os.replace
+
+        def replace_then_interrupt(src, dst):
+            real_replace(src, dst)
+            raise KeyboardInterrupt
+
+        self._assert_interrupted_write(replace_then_interrupt, self.NEW_TEXT)
 
 
 class InsertRuleAfterSectionTest(ScratchConfigTestCase):
