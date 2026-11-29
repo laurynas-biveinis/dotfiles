@@ -5,6 +5,7 @@ Claude Code Hook: Elisp Syntax Validator
 =========================================
 This hook validates Emacs Lisp syntax for Write and Edit operations.
 It uses Emacs' check-parens function to ensure well-formed S-expressions.
+If Emacs cannot validate the edit, the hook reports the cause and allows it.
 It runs as a PreToolUse hook configured in ai/.claude/settings.json.
 """
 
@@ -12,6 +13,12 @@ import json
 import os
 import subprocess
 import sys
+
+EMACS_TIMEOUT_SECONDS = 5
+
+
+class ValidatorUnavailable(Exception):
+    """Emacs could not complete the syntax check."""
 
 
 def validate_elisp_syntax(content):
@@ -40,22 +47,26 @@ def validate_elisp_syntax(content):
             input=content,
             capture_output=True,
             text=True,
-            timeout=5,
+            timeout=EMACS_TIMEOUT_SECONDS,
             check=False,
         )
-
-        # Check if syntax is valid
-        if result.returncode == 0 and "SYNTAX_OK" in result.stderr:
-            return True, None
-        # Extract error message
-        error_msg = result.stderr.strip()
-        if "SYNTAX_ERROR:" in error_msg:
-            error_msg = error_msg.split("SYNTAX_ERROR:", 1)[1].strip()
-        return False, error_msg
-    except subprocess.TimeoutExpired:
-        return False, "Validation timeout"
+    except subprocess.TimeoutExpired as e:
+        raise ValidatorUnavailable(
+            f"Emacs timed out after {EMACS_TIMEOUT_SECONDS} seconds"
+        ) from e
     except (OSError, UnicodeError) as e:
-        return False, f"Validation error: {e}"
+        raise ValidatorUnavailable(str(e)) from e
+
+    messages = result.stderr.splitlines()
+    if result.returncode == 0 and "SYNTAX_OK" in messages:
+        return True, None
+    for message in messages:
+        if message.startswith("SYNTAX_ERROR:"):
+            return False, message.removeprefix("SYNTAX_ERROR:").strip()
+    raise ValidatorUnavailable(
+        result.stderr.strip()
+        or f"Emacs exited with status {result.returncode} without a result"
+    )
 
 
 def get_resulting_content(tool_name, tool_input, current_content):
@@ -114,8 +125,12 @@ def main():
         # If we can't apply the edit, let Claude handle it
         sys.exit(0)
 
-    # Validate the resulting content
-    is_valid, error_msg = validate_elisp_syntax(resulting_content)
+    try:
+        is_valid, error_msg = validate_elisp_syntax(resulting_content)
+    except ValidatorUnavailable as e:
+        print(f"Elisp syntax check skipped: {e}", file=sys.stderr)
+        # Exit code 1 is non-blocking: the edit proceeds and stderr reaches the user
+        sys.exit(1)
 
     if not is_valid:
         # Block the edit
