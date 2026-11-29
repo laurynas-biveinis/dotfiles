@@ -751,15 +751,17 @@ class SuggestAndConfirmRuleTest(unittest.TestCase):
         )
 
     def _suggest_and_confirm(self, suggestion_text, input_mock):
-        """Run suggest_and_confirm_rule with Codex and input() mocked."""
+        """Return the confirmation output with Codex and input() mocked."""
+        captured = io.StringIO()
         with (
             unittest.mock.patch.object(
                 SUGGEST, "run_codex_rule_suggestion", return_value=suggestion_text
             ),
             unittest.mock.patch("builtins.input", input_mock),
-            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stdout(captured),
         ):
             SUGGEST.suggest_and_confirm_rule(self.config_path, self.transaction, "")
+        return captured.getvalue()
 
     def _read_config(self):
         """Read the scratch config back as text."""
@@ -849,16 +851,7 @@ class SuggestAndConfirmRuleTest(unittest.TestCase):
 
     def test_edit_prints_before_and_after(self):
         """The edit confirmation shows both the old and new section bodies."""
-        captured = io.StringIO()
-        with (
-            unittest.mock.patch.object(
-                SUGGEST, "run_codex_rule_suggestion", return_value=edit_json()
-            ),
-            unittest.mock.patch("builtins.input", lambda _: "y"),
-            contextlib.redirect_stdout(captured),
-        ):
-            SUGGEST.suggest_and_confirm_rule(self.config_path, self.transaction, "")
-        output = captured.getvalue()
+        output = self._suggest_and_confirm(edit_json(), lambda _: "y")
         self.assertIn("Before:", output)
         self.assertIn("match = ^FIRST$", output)
         self.assertIn("After:", output)

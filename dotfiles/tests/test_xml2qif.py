@@ -414,6 +414,19 @@ class ProcessTransactionsTest(unittest.TestCase):
         ):
             XML2QIF.process_transactions(root, rules, self.config_path, output)
 
+    def _process_expecting_error(self, owner, name, side_effect, expected_error):
+        """Return the exception and stdout from processing the unmatched entry."""
+        rules = RULES.load_rule_config(self.config_path)
+        root = ET.fromstring(self._DOCUMENT_XML)
+        captured = io.StringIO()
+        with (
+            unittest.mock.patch.object(owner, name, side_effect=side_effect),
+            contextlib.redirect_stdout(captured),
+            self.assertRaises(expected_error) as ctx,
+        ):
+            XML2QIF.process_transactions(root, rules, self.config_path, io.StringIO())
+        return ctx.exception, captured.getvalue()
+
     def test_invalid_transaction_names_entry(self):
         """A malformed entry reports its one-based position and the cause."""
         rules = RULES.load_rule_config(self.config_path)
@@ -499,8 +512,6 @@ class ProcessTransactionsTest(unittest.TestCase):
         rejects it), the retry failure is re-raised with a distinct prefix —
         not the bare MissingRuleError, which reads like the initial prompt and
         would invite re-entering the suggestion flow into an endless loop."""
-        rules = RULES.load_rule_config(self.config_path)
-        root = ET.fromstring(self._DOCUMENT_XML)
 
         def insert_amount_mismatched_rule(config_path, _xml_transaction, _rule_type):
             write_text(
@@ -510,55 +521,39 @@ class ProcessTransactionsTest(unittest.TestCase):
                 + "amount = 999.00\n",
             )
 
-        with (
-            unittest.mock.patch.object(
-                XML2QIF,
-                "suggest_and_confirm_rule",
-                side_effect=insert_amount_mismatched_rule,
-            ),
-            contextlib.redirect_stdout(io.StringIO()),
-            self.assertRaises(ValueError) as ctx,
-        ):
-            XML2QIF.process_transactions(root, rules, self.config_path, io.StringIO())
-        self.assertNotIsInstance(ctx.exception, RULES.MissingRuleError)
-        self.assertIn("Added rule still did not match", str(ctx.exception))
+        exc, _ = self._process_expecting_error(
+            XML2QIF,
+            "suggest_and_confirm_rule",
+            insert_amount_mismatched_rule,
+            ValueError,
+        )
+        self.assertNotIsInstance(exc, RULES.MissingRuleError)
+        self.assertIn("Added rule still did not match", str(exc))
 
     def test_declined_suggestion_propagates_missing_rule_error(self):
         """When the user declines (or EOFs/punts), suggest_and_confirm_rule
         raises MissingRuleError. The inner except catches only suggestion-flow
         failures, so that decline error must propagate by identity, neither
         displaced by the original miss nor swallowed by a widened except."""
-        rules = RULES.load_rule_config(self.config_path)
-        root = ET.fromstring(self._DOCUMENT_XML)
         decline_error = RULES.MissingRuleError(make_transaction(debitor="NEW"), "")
 
         def decline(_config_path, _xml_transaction, _rule_type):
             raise decline_error
 
-        with (
-            unittest.mock.patch.object(
-                XML2QIF, "suggest_and_confirm_rule", side_effect=decline
-            ),
-            contextlib.redirect_stdout(io.StringIO()),
-            self.assertRaises(RULES.MissingRuleError) as ctx,
-        ):
-            XML2QIF.process_transactions(root, rules, self.config_path, io.StringIO())
-        self.assertIs(ctx.exception, decline_error)
+        exc, _ = self._process_expecting_error(
+            XML2QIF, "suggest_and_confirm_rule", decline, RULES.MissingRuleError
+        )
+        self.assertIs(exc, decline_error)
 
     def _assert_suggestion_failure_diagnostic(self, target, side_effect, diagnostic):
         """Run the suggestion flow with TARGET patched to raise SIDE_EFFECT
         and assert the actionable missing-rule message controls the exit
         while DIAGNOSTIC is printed."""
-        rules = RULES.load_rule_config(self.config_path)
-        root = ET.fromstring(self._DOCUMENT_XML)
-        captured = io.StringIO()
-        with (
-            unittest.mock.patch.object(SUGGEST, target, side_effect=side_effect),
-            contextlib.redirect_stdout(captured),
-            self.assertRaisesRegex(RULES.MissingRuleError, "Please add a rule for"),
-        ):
-            XML2QIF.process_transactions(root, rules, self.config_path, io.StringIO())
-        self.assertIn(diagnostic, captured.getvalue())
+        exc, stdout = self._process_expecting_error(
+            SUGGEST, target, side_effect, RULES.MissingRuleError
+        )
+        self.assertIn("Please add a rule for", str(exc))
+        self.assertIn(diagnostic, stdout)
 
     def test_suggestion_failure_preserves_missing_rule_message(self):
         """When the Codex flow itself fails, the actionable missing-rule
