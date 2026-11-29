@@ -1,0 +1,4 @@
+# Read by pylsp through lsp-mode's default configurationSources ["flake8"],
+# which also applies these settings to its pycodestyle plugin.
+[flake8]
+max-line-length = 88
