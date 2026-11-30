@@ -414,7 +414,7 @@ else
 fi
 
 echo -n "Running biome format checker... "
-if npx @biomejs/biome format .; then
+if biome format .; then
 	echo "OK!"
 else
 	echo "biome format check failed!"
@@ -422,7 +422,7 @@ else
 fi
 
 echo -n "Running biome linter... "
-if npx @biomejs/biome lint .; then
+if biome lint .; then
 	echo "OK!"
 else
 	echo "biome lint check failed!"
@@ -528,7 +528,7 @@ fi
 
 # Copy/paste detection (matches Super-Linter's JSCPD)
 echo -n "Running jscpd copy/paste detection... "
-if jscpd_out=$(npx --yes jscpd --config .github/linters/.jscpd.json . 2>&1); then
+if jscpd_out=$(jscpd --config .github/linters/.jscpd.json . 2>&1); then
 	echo "OK!"
 else
 	echo "jscpd check failed!"
