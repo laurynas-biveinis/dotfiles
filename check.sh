@@ -4,6 +4,12 @@
 
 set -eu -o pipefail
 
+# Keep asdf's Python shims from selecting a toolchain above a /tmp checkout.
+if [[ -z ${ASDF_PYTHON_VERSION:-} && -f $HOME/.tool-versions ]]; then
+	ASDF_PYTHON_VERSION=$(awk '$1 == "python" { sub(/#.*/, ""); $1 = ""; print substr($0, 2); exit }' "$HOME/.tool-versions")
+fi
+export ASDF_PYTHON_VERSION="${ASDF_PYTHON_VERSION:-system}"
+
 # The rule these lists follow: derive the file set where an extension and a
 # location decide membership, name it where a shebang decides it. A shebang
 # grep would derive those too, so naming is a choice and not a necessity: a
