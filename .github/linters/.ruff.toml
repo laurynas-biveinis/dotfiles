@@ -1,0 +1,6 @@
+# Replaces super-linter's bundled TEMPLATES/.ruff.toml, and check.sh passes it
+# with --config, so CI and local runs share it. cache-dir keeps the template's
+# CI cache location; check.sh runs with --no-cache. The template's
+# line-length = 120 and E203 ignore are dropped: Black formats at 88 columns,
+# and Ruff's default rules include neither E501 nor E203.
+cache-dir = "/tmp/.ruff_cache"

@@ -27,8 +27,11 @@ set -eu -o pipefail
 #
 # The same green-local/red-CI asymmetry exists one level up, at the stage set
 # and the linter configs, where no file list can close it: super-linter also
-# runs codespell and ruff, which have no stage here, and runs pylint against
-# its own bundled .python-lint rather than this repo's defaults.
+# runs codespell, which has no stage here, and runs pylint against its own
+# bundled .python-lint rather than this repo's defaults. Ruff shares CI's
+# config, but that config pins neither the rule selection nor target-version,
+# so a local Ruff whose version differs from the CI image's applies its own
+# default rule set and target Python version.
 
 # Everything shellcheck -x covers: every non-Zsh shell file
 # super-linter shellchecks — the root scripts, the module files, and the
@@ -445,6 +448,14 @@ if isort --check-only --diff "${PYTHON_FILES[@]}"; then
 	echo "OK!"
 else
 	echo "isort check failed! Run 'isort ${PYTHON_FILES[*]}' to fix"
+	ERRORS=$((ERRORS + 1))
+fi
+
+echo -n "Running Ruff... ${PYTHON_FILES[*]} "
+if ruff check --quiet --no-cache --config .github/linters/.ruff.toml -- "${PYTHON_FILES[@]}"; then
+	echo "OK!"
+else
+	echo "Ruff check failed!"
 	ERRORS=$((ERRORS + 1))
 fi
 
