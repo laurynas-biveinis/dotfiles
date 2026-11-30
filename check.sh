@@ -315,9 +315,10 @@ fi
 # Not gated on the syntax check: shellcheck brings its own parser and reports
 # its own parse errors at error severity, so its result never depended on the
 # bash -n one, and skipping the stage would discard every other file's
-# diagnostics to suppress a three-line cascade.
+# diagnostics to suppress a three-line cascade. To adopt a ShellCheck config,
+# replace --norc with --rcfile <path>, e.g. .github/linters/.shellcheckrc.
 echo -n "Running shellcheck... ${#SHELL_FILES[@]} files "
-if shellcheck -x "${SHELL_FILES[@]}"; then
+if shellcheck --norc -x "${SHELL_FILES[@]}"; then
 	echo "OK!"
 else
 	echo "shellcheck check failed"
@@ -325,12 +326,15 @@ else
 fi
 
 # Super-linter runs shfmt in check mode, so rewriting in place here would report
-# OK on exactly the content CI rejects.
+# OK on exactly the content CI rejects. Any parser or printer flag, here the
+# default -i 0, makes shfmt ignore every .editorconfig, including one above
+# the checkout. If the repository adopts an .editorconfig, give the checkout
+# root one with root = true and drop -i 0.
 echo -n "Checking shell script formatting... ${#SHFMT_FILES[@]} files "
-if shfmt -d "${SHFMT_FILES[@]}"; then
+if shfmt -i 0 -d "${SHFMT_FILES[@]}"; then
 	echo "OK!"
 else
-	echo "shfmt check failed! Run 'shfmt -w ${SHFMT_FILES[*]}' to fix"
+	echo "shfmt check failed! Run 'shfmt -i 0 -w ${SHFMT_FILES[*]}' to fix"
 	ERRORS=$((ERRORS + 1))
 fi
 
@@ -362,6 +366,10 @@ fi
 if [ ${#MD_FILES[@]} -gt 0 ]; then
 	echo "${MD_FILES[*]} "
 
+	# The empty .prettierrc.json and .markdownlintrc at the checkout root end
+	# Prettier's upward config search from each file, and markdownlint's from a
+	# working directory inside the checkout. markdownlint still merges its home
+	# and /etc configs and markdownlint_* environment variables.
 	echo -n "Checking Markdown formatting with prettier... "
 	if prettier --log-level warn --check "${MD_FILES[@]}"; then
 		echo "OK!"
@@ -379,8 +387,10 @@ if [ ${#MD_FILES[@]} -gt 0 ]; then
 	fi
 fi
 
+# --no-textlintrc also disables --config: to adopt a textlint config, replace
+# it with --config <path> rather than adding --config beside it.
 echo -n "Checking terminology... "
-if textlint --rule terminology "${TEXTLINT_FILES[@]}"; then
+if textlint --no-textlintrc --rule terminology "${TEXTLINT_FILES[@]}"; then
 	echo "OK!"
 else
 	echo "textlint check failed"

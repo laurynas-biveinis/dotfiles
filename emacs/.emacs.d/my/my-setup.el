@@ -796,9 +796,9 @@ in the echo area showing the number of successful and failed updates."
 
 ;;; Shell scripting
 
-;; Make shell-script indentation agree with `shfmt' defaults (check.sh invokes
-;; `shfmt' flag-less): one tab per level; without `-ci' the `case' labels stay
-;; at the `case' column with their bodies one level in; and a continued line is
+;; Make shell-script indentation agree with the `shfmt' defaults check.sh
+;; enforces: one tab per level; without `-ci' the `case' labels stay at the
+;; `case' column with their bodies one level in; and a continued line is
 ;; indented one fixed level deep rather than aligned under the command's args.
 (setq sh-basic-offset tab-width)
 (setq sh-indent-for-case-label 0)
