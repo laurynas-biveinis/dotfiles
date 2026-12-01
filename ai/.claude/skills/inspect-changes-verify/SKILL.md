@@ -19,10 +19,9 @@ allowed-tools: >-
 
 # Code Review — Verification Step
 
-Verify exactly one drafted finding and return its verdict as your reply.
+Verify exactly one drafted finding.
 
-Your reply — the verdict and any proposed new findings — goes to the reply
-path your prompt supplies, in one Write, after which you end with
+Write your reply to the path your prompt supplies, in one Write, then end with
 `Wrote <reply path>`. Write no other file; you must not modify any file inside
 the project tree.
 
@@ -50,7 +49,12 @@ Your invocation prompt supplies, for the single finding you must verify:
 You **cannot execute code or write files** beyond your reply file — your tools
 are read and Git only.
 
-1. Independently confirm the finding by reading the code, following references,
+1. Run the scope command. If it fails, stop with the failure reply under
+   **Output**. Read the assigned finding from the draft and inspect the cited
+   site in the required images. If those inputs remain inaccessible through
+   permitted reads, stop with the same failure reply. A lookup establishing
+   that a site is absent is evidence for the in-image check below.
+   Independently confirm the finding by reading the code, following references,
    or consulting Git history. Do not hypothesize. Before deciding, run rule 3's
    in-image check from the [shared provenance
    guidance](../inspect-changes/references/provenance.md): a site in neither the
@@ -128,6 +132,9 @@ Your reply is one JSON object, with nothing around it:
 `final_provenance` is `introduced`, `pre-existing-on-path` or
 `pre-existing-off-path`. Text fields may hold Markdown; JSON string escaping is
 the only escaping they need.
+
+For an access or scope failure in step 1, the reply is instead
+`{"review_failed": "<reason>"}`.
 
 Optionally add a `proposed_findings` list beside the verdict, listing
 additional issues spotted while verifying. Follow the

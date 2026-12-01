@@ -72,6 +72,20 @@ class VerifyRecordTest(VerifyRecordCase):
         )
         self.assertFalse(self.path("verdict-R1-001.json").exists())
 
+    def test_review_failed_invalidates_the_whole_reply(self):
+        """An unreadable site leaves the finding available for retry."""
+        for extra in ({}, {"experiment_requests": [REQUEST_ONLY]}, {"verdict": DROP}):
+            with self.subTest(extra=extra):
+                result = self.verify(
+                    {"review_failed": "Cannot read cited site", **extra}
+                )
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(
+                    result.stdout,
+                    "invalid: verifier reports a failed review: Cannot read cited site\n",
+                )
+                self.assertFalse(self.path("verdicts-1.jsonl").exists())
+
     def test_drop_keeps_its_refined_claim(self):
         """A drop's own location and observation are what dedup compares."""
         drop = {**DROP, "final_location": "`src/a.py:12`", "final_observation": "No."}

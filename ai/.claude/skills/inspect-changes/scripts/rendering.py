@@ -95,6 +95,11 @@ def joined(value):
     return value
 
 
+def first_line(value):
+    """Return the first line of a field value."""
+    return value.splitlines()[0] if value else ""
+
+
 def render_request(entry):
     """Render one experiment request as a Markdown block for the orchestrator."""
     labels = {

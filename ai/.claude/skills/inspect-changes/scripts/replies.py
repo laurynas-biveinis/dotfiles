@@ -24,7 +24,7 @@ from rendering import (  # noqa: E402, RUF100  # pylint: disable=wrong-import-po
     TIERS,
     claim_text,
     confidence_text,
-    joined,
+    first_line,
     render_finding,
     render_proposal,
     render_request,
@@ -32,6 +32,8 @@ from rendering import (  # noqa: E402, RUF100  # pylint: disable=wrong-import-po
 from reply_file import (  # noqa: E402, RUF100  # pylint: disable=wrong-import-position
     InvalidReply,
     read_reply,
+    read_review_reply,
+    text_field,
 )
 from review_files import (  # noqa: E402, RUF100  # pylint: disable=wrong-import-position
     NAME_PREFIX,
@@ -63,12 +65,6 @@ SETTLED_CLAIM = ("final_location", "final_observation")
 
 class MalformedRequests(InvalidReply):
     """A reply whose experiment requests alone make it unusable."""
-
-
-def text_field(record, key):
-    """Return a text field as a string, a list of strings as its lines, or None."""
-    value = joined(record.get(key))
-    return value if isinstance(value, str) else None
 
 
 def text_of(record, key, label):
@@ -255,12 +251,7 @@ def draft_findings(reply, round_index):
 
 def draft_check(args):
     """Validate a draft-step reply and print its finding IDs."""
-    reply = read_reply(args.reply)
-    if reply.get("review_failed"):
-        reason = first_line((text_field(reply, "review_failed") or "").strip())
-        raise InvalidReply(
-            "drafter reports a failed review" + (f": {reason}" if reason else "")
-        )
+    reply = read_review_reply(args.reply, "drafter")
     requests_count, note = tolerated_count(reply, supports=True)
     ids = list(draft_findings(reply, args.round))
     suffix = describe_routed(reply, requests_count) + note
@@ -446,11 +437,6 @@ def validate_verdict(finding, verdict):
     return record
 
 
-def first_line(value):
-    """Return the first line of a field value."""
-    return value.splitlines()[0] if value else ""
-
-
 def verdict_summary(record):
     """Identify a verdict's outcome and location in one line."""
     confidence = confidence_text(record["final_confidence"])
@@ -490,7 +476,7 @@ def verify_record(args):
     path = verdicts_path(args.prefix, args.id)
     if any(r["id"] == args.id for r in read_records(path)):
         raise Refusal(f"{args.id} already has a verdict")
-    reply = read_reply(args.reply)
+    reply = read_review_reply(args.reply, "verifier")
     requests_count, note = tolerated_count(reply)
     verdict = reply.get("verdict")
     # Beside requests, a verdict stating no outcome holds the decision's place.

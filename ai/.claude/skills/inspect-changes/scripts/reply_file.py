@@ -4,7 +4,7 @@ import json
 import re
 from pathlib import Path
 
-from rendering import FENCE
+from rendering import FENCE, first_line, joined
 
 # A valid escape is consumed whole, so only a backslash starting none is doubled.
 STRAY_ESCAPE = re.compile(r'\\(["\\/bfnrt]|u[0-9a-fA-F]{4})?')
@@ -78,4 +78,20 @@ def read_reply(path):
     reply = spelled_out(parsed(unwrapped(text)))
     if not isinstance(reply, dict):
         raise InvalidReply("reply is not a JSON object")
+    return reply
+
+
+def text_field(record, key):
+    """Return a text field as a string, a list of strings as its lines, or None."""
+    value = joined(record.get(key))
+    return value if isinstance(value, str) else None
+
+
+def read_review_reply(path, reviewer):
+    """Read a draft or verifier reply, rejecting a reported failure."""
+    reply = read_reply(path)
+    if reply.get("review_failed"):
+        reason = first_line((text_field(reply, "review_failed") or "").strip())
+        message = f"{reviewer} reports a failed review"
+        raise InvalidReply(f"{message}: {reason}" if reason else message)
     return reply

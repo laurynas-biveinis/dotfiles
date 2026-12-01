@@ -863,16 +863,19 @@ the truncation in the final summary.
 
 #### Subagent reply validation
 
-A verifier reply contains a `verdict`, or `experiment_requests`, or both (see
-**Experiment deferrals**). The rules below judge the verdict part; a reply with
-parseable requests and no verdict (a deferral) is not unusable. Beside parseable
-requests, a `verdict` that is not an object or has no non-blank `outcome`
-counts as absent.
-`verify-record` applies these rules. A verdict (when present) is _unusable_ if
-any of the following holds:
+A verifier reply is unusable in either of the following cases.
 
 1. Agent invocation returned an error or timeout, or the reply file is missing,
    empty, or not a JSON object.
+1. A non-empty `review_failed` reports that the verifier could not inspect the
+   change. This takes precedence over any verdict or experiment requests.
+
+Otherwise `verify-record` expects a `verdict`, `experiment_requests`, or
+both (see **Experiment deferrals**). Beside parseable requests, a `verdict`
+that is not an object or has no non-blank `outcome` counts as absent, and the
+reply is a deferral. In all other cases, any of the following makes the
+verdict unusable.
+
 1. Reply lacks a `verdict` whose `id` is the finding's assigned ID.
 1. Required field missing or empty. Always required: `outcome`,
    `final_confidence`, `verification_trace`. Additionally required when
