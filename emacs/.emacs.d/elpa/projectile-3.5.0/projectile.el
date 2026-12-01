@@ -5,8 +5,8 @@
 ;; Author: Bozhidar Batsov <bozhidar@batsov.dev>
 ;; URL: https://github.com/bbatsov/projectile
 ;; Keywords: project, convenience
-;; Package-Version: 3.4.0
-;; Package-Revision: b60bb09927a6
+;; Package-Version: 3.5.0
+;; Package-Revision: e9d39804f7ec
 ;; Package-Requires: ((emacs "28.1") (compat "30"))
 
 ;; This file is NOT part of GNU Emacs.
@@ -352,7 +352,7 @@ See also `projectile-cleanup-known-projects'."
   :package-version '(projectile . "2.0.0"))
 
 (defcustom projectile-auto-update-cache-with-watches nil
-  "When non-nil, watch project directories to keep the files cache fresh.
+  "Whether to watch project directories to keep the files cache fresh.
 
 Experimental.  When enabled (and `projectile-enable-caching' is
 non-nil), Projectile registers filesystem notification watches (via
@@ -363,7 +363,7 @@ removing the need for manual `projectile-invalidate-cache' calls.
 
 Emacs file notifications are not recursive, so this costs one watch per
 directory; projects spanning more directories than
-`projectile-watch-directory-limit' are not watched.  Remote (TRAMP)
+`projectile-watch-max-directories' are not watched.  Remote (TRAMP)
 projects are never watched.  When an event cannot be applied
 incrementally the project's cache is invalidated instead and rebuilt
 lazily on the next file listing, which also re-arms the watches.
@@ -388,7 +388,10 @@ takes effect the next time a project's file list is cached."
              (projectile--teardown-all-watches))))
   :package-version '(projectile . "3.1.0"))
 
-(defcustom projectile-watch-directory-limit 512
+(define-obsolete-variable-alias 'projectile-watch-directory-limit
+  'projectile-watch-max-directories "3.5.0")
+
+(defcustom projectile-watch-max-directories 512
   "Maximum number of file-notify watches to register per project.
 
 File notifications are not recursive, so watching a project costs one
@@ -838,7 +841,7 @@ family of them."
 (defcustom projectile-globally-ignored-buffers
   '("\\*scratch\\*"
     "\\*lsp-log\\*")
-  "A list of buffer names ignored by projectile.
+  "A list of regular expressions for buffer names ignored by projectile.
 
 If a buffer matches one of these, projectile will ignore it for
 functions working with buffers.
@@ -894,7 +897,7 @@ Any function that does not take arguments will do."
   :package-version '(projectile . "3.0.0"))
 
 (defcustom projectile-find-dir-includes-top-level nil
-  "If true, add top-level dir to options offered by `projectile-find-dir'."
+  "Whether `projectile-find-dir' also offers the top-level directory."
   :group 'projectile
   :type 'boolean
   :package-version '(projectile . "0.10.0"))
@@ -914,13 +917,15 @@ Either a backend name registered in `projectile-search-backends'
 \(`grep', `ripgrep', `ag', or one you registered yourself with
 `projectile-register-search-backend'), `auto' to pick the first
 available backend (favouring ripgrep, then grep), or `prompt' to be
-asked which backend to use each time."
+asked which backend to use each time.
+
+The `ag' backend is deprecated and will be removed in Projectile 4.0."
   :group 'projectile
   :type '(choice (const :tag "Automatic" auto)
                  (const :tag "Prompt each time" prompt)
                  (const :tag "grep" grep)
                  (const :tag "ripgrep" ripgrep)
-                 (const :tag "ag" ag)
+                 (const :tag "ag (deprecated)" ag)
                  (symbol :tag "Other registered backend"))
   :package-version '(projectile . "3.0.0"))
 
@@ -971,7 +976,7 @@ to pick the first available backend, or `prompt' to be asked each time."
   :package-version '(projectile . "2.1.0"))
 
 (defcustom projectile-dynamic-mode-line t
-  "If true, update the mode-line dynamically.
+  "Whether to update the mode-line dynamically.
 The mode-line is updated when files are opened via `find-file-hook'
 and when the window configuration changes.
 
@@ -1140,7 +1145,11 @@ or used as a hash key regardless of how each reference was spelled."
   (file-truename (file-name-as-directory path)))
 
 (projectile-define-project-cache projectile-project-type-cache
-  "A hashmap used to cache project type to speed up related operations.")
+  "A hashmap used to cache project type to speed up related operations.
+Keyed by project root, and also by subproject root for the types
+`projectile-subproject-type' detects - hence `:prefix-keyed', so
+invalidating a repository drops its members' entries along with its own."
+  :prefix-keyed t)
 
 (projectile-define-project-cache projectile-project-vcs-cache
   "Cache of `projectile-project-vcs' results keyed by directory.
@@ -1177,11 +1186,7 @@ into a single delayed disk write per project.")
 ;; recreating the cache file we just deleted with nil contents.
 (projectile--register-project-cache-cleanup
  'projectile--pending-cache-flush-timers
- (lambda (project-root)
-   (when-let* ((timer (gethash project-root
-                               projectile--pending-cache-flush-timers)))
-     (cancel-timer timer)
-     (remhash project-root projectile--pending-cache-flush-timers))))
+ #'projectile--cancel-cache-flush)
 
 ;; Deliberately a plain defvar rather than a `projectile-define-project-cache':
 ;; the descriptors in this table are live OS resources, so the test sandbox
@@ -1219,7 +1224,7 @@ a single pass over the project's cached file list.")
 
 (defvar projectile--watch-skipped-projects (make-hash-table :test 'equal)
   "Set of project roots already reported as too big (or unable) to watch.
-Used to emit the `projectile-watch-directory-limit' message only once
+Used to emit the `projectile-watch-max-directories' message only once
 per project and session.")
 
 (defvar projectile--prefixless-dirconfig-warned-projects (make-hash-table :test 'equal)
@@ -1241,6 +1246,11 @@ See also `projectile-remove-known-project',
 Contains a copy of `projectile-known-projects' when it was last
 synchronized with `projectile-known-projects-file'.")
 
+(defvar projectile--known-projects-file-mtime nil
+  "Modification time `projectile-known-projects-file' had when last saved.
+A file that still carries it has not been written by another Emacs
+since, so there is nothing on disk to merge.")
+
 (defcustom projectile-known-projects-file
   (locate-user-emacs-file "projectile-bookmarks.eld")
   "Name and location of the Projectile's known projects file.
@@ -1259,16 +1269,19 @@ path would have missed."
   :type '(repeat :tag "Project list" directory)
   :package-version '(projectile . "0.11.0"))
 
-(defcustom projectile-ignored-project-patterns nil
+(define-obsolete-variable-alias 'projectile-ignored-project-patterns
+  'projectile-ignored-project-regexps "3.5.0")
+
+(defcustom projectile-ignored-project-regexps nil
   "Regexps matching projects not to be added to `projectile-known-projects'.
 
-The pattern-matching sibling of `projectile-ignored-projects', which
+The regexp sibling of `projectile-ignored-projects', which
 takes exact paths, and `projectile-ignored-project-function', which takes
 a predicate.  Each entry is matched against the project root with
 `string-match-p', so keeping the scratch areas of a machine out of the
 known projects is a line of configuration rather than a lambda:
 
-    (setq projectile-ignored-project-patterns
+    (setq projectile-ignored-project-regexps
           \\='(\"\\\\`/tmp/\" \"/Downloads/\"))"
   :group 'projectile
   :type '(repeat :tag "Regexps" regexp)
@@ -1283,7 +1296,7 @@ be ignored or nil otherwise.
 
 This function is only called if the project is not listed in
 the variable `projectile-ignored-projects' and matches none of
-`projectile-ignored-project-patterns'.
+`projectile-ignored-project-regexps'.
 
 A suitable candidate would be `file-remote-p' to ignore remote
 projects."
@@ -1294,8 +1307,11 @@ projects."
           function)
   :package-version '(projectile . "0.13.0"))
 
-(defcustom projectile-track-known-projects-automatically t
-  "Controls whether Projectile will automatically register known projects.
+(define-obsolete-variable-alias 'projectile-track-known-projects-automatically
+  'projectile-auto-track-known-projects "3.5.0")
+
+(defcustom projectile-auto-track-known-projects t
+  "Whether visiting a file in a project adds it to the known projects.
 
 When set to nil you'll always have to add projects explicitly with
 `projectile-add-known-project'."
@@ -1366,7 +1382,7 @@ returns the bare program name, or nil when fd is not available there."
     projectile-fd-executable))
 
 (defcustom projectile-git-use-fd (when projectile-fd-executable t)
-  "Non-nil means use fd to implement git ls-files.
+  "Whether to list a git project's files with fd instead of git ls-files.
 This may change Projectile's performance in large Git repositories
 depending on your system, but it will also work around the Git behavior
 that causes deleted files to still be shown in Projectile listings until
@@ -1439,6 +1455,14 @@ back to running it as a shell command."
   :type 'string
   :package-version '(projectile . "2.9.0"))
 
+(defcustom projectile-sapling-ignored-command "sl status -in0 ."
+  "Command used by projectile to get the ignored files in a Sapling project.
+Sapling is a Mercurial fork and kept `status' flags, so this mirrors
+`projectile-hg-ignored-command'."
+  :group 'projectile
+  :type 'string
+  :package-version '(projectile . "3.5.0"))
+
 (defcustom projectile-fossil-command (concat "fossil ls | "
                                              (when (eq system-type 'windows-nt)
                                                "dos2unix | ")
@@ -1453,6 +1477,13 @@ back to running it as a shell command."
   :group 'projectile
   :type 'string
   :package-version '(projectile . "0.9.0"))
+
+(defcustom projectile-bzr-ignored-command "bzr ls -R --ignored -0"
+  "Command used by projectile to get the ignored files in a bazaar project.
+`--ignored' in place of the `--versioned' of `projectile-bzr-command'."
+  :group 'projectile
+  :type 'string
+  :package-version '(projectile . "3.5.0"))
 
 (defcustom projectile-darcs-command "darcs show files -0 ."
   "Command used by projectile to get the files in a darcs project."
@@ -1547,7 +1578,7 @@ key's extension, in the order they are tried."
   :package-version '(projectile . "0.12.0"))
 
 (defcustom projectile-create-missing-test-files nil
-  "During toggling, if non-nil enables creating test files if not found.
+  "Whether toggling to a test file that does not exist yet creates it.
 
 When not-nil, every call to projectile-find-implementation-or-test-*
 creates test files if not found on the file system.  Defaults to nil.
@@ -1718,7 +1749,7 @@ Should be set via .dir-locals.el.")
 
 ;;; Version information
 
-(defconst projectile-version "3.4.0"
+(defconst projectile-version "3.5.0"
   "The current version of Projectile.")
 
 (defun projectile--pkg-version ()
@@ -1816,10 +1847,34 @@ specify a project explicitly via the optional PROJECT param."
 (defun projectile-serialize (data filename)
   "Serialize DATA to FILENAME.
 
-The saved data can be restored with `projectile-unserialize'."
+The saved data can be restored with `projectile-unserialize'.
+
+The file is written as `utf-8-emacs' and says so on its first line.
+Left to the locale, a path the default coding system cannot encode makes
+Emacs stop and ask for one - on every save.
+
+It is also written under a temporary name and then renamed over
+FILENAME, so that neither a crash nor another Emacs reading at that
+moment ever sees half a file.  The file keeps its permissions.  A remote
+FILENAME is written in place, where the extra round trips would cost more
+than they buy, and so is one whose directory will not take a second file."
   (if (file-writable-p filename)
-    (with-temp-file filename
-      (insert (let (print-length) (prin1-to-string data))))
+      (let* ((target (expand-file-name (file-chase-links filename)))
+             (temp (and (not (file-remote-p target))
+                        (file-writable-p (file-name-directory target))
+                        (make-temp-file (concat target "."))))
+             (coding-system-for-write 'utf-8-emacs))
+        (unwind-protect
+            (progn
+              (with-temp-file (or temp target)
+                (insert ";;; -*- coding: utf-8-emacs -*-\n"
+                        (let (print-length) (prin1-to-string data))))
+              (when temp
+                (when-let* ((modes (file-modes target)))
+                  (set-file-modes temp modes))
+                (rename-file temp target t)))
+          (when (and temp (file-exists-p temp))
+            (delete-file temp))))
     (display-warning 'projectile (format "Cache file '%s' is not writable" filename) :warning)))
 
 (defun projectile-unserialize (filename)
@@ -1911,6 +1966,14 @@ file)."
   (dolist (entry projectile--project-cache-cleanups)
     (funcall (cdr entry) project-root)))
 
+(defun projectile--read-cached-project (prompt)
+  "Read the root of a project with cached files, prompting with PROMPT.
+The current project is the default when it has a cache."
+  (let* ((roots (hash-table-keys projectile-projects-cache))
+         (default (car (member (projectile-project-root) roots))))
+    (completing-read (format-prompt prompt default) roots
+                     nil nil nil nil default)))
+
 ;;;###autoload
 (defun projectile-invalidate-cache (prompt)
   "Remove the current project's files from `projectile-projects-cache'.
@@ -1933,8 +1996,7 @@ argument)."
   (clrhash projectile-file-exists-cache)
   (when-let* ((project-root
               (if prompt
-                  (completing-read "Remove cache for: "
-                                   (hash-table-keys projectile-projects-cache))
+                  (projectile--read-cached-project "Remove cache for")
                 (projectile-project-root))))
     (projectile--invalidate-project-cache project-root)
     (projectile--message "Invalidated cache for %s"
@@ -2029,19 +2091,37 @@ The cache is created both in memory and on the hard drive."
           "Remove file from cache: "
           (projectile-current-project-files)
           :caller 'projectile-read-file)))
-  (let* ((project-root (projectile-project-root))
-         (project-cache (gethash project-root projectile-projects-cache)))
-    (if (projectile-file-cached-p file project-root)
-        (let ((new-cache (remove file project-cache)))
-          (puthash project-root new-cache projectile-projects-cache)
+  (let ((project-root (projectile-project-root)))
+    (if (projectile--purge-file-from-cache file project-root)
+        (progn
+          ;; The command writes the cache out there and then; whatever
+          ;; `projectile--purge-file-from-cache' scheduled is redundant.
           (when (projectile-persistent-cache-p)
-            (projectile-serialize new-cache (projectile-project-cache-file project-root)))
-          ;; Re-derive watches from the shrunken cache, otherwise the purged
-          ;; file's directory keeps being watched and a later create-event
-          ;; there re-adds the entries we just removed.
-          (projectile--maybe-watch-project project-root new-cache)
+            (projectile--cancel-cache-flush project-root)
+            (projectile-serialize (gethash project-root projectile-projects-cache)
+                                  (projectile-project-cache-file project-root)))
           (projectile--message "%s removed from cache" file))
       (user-error "%s is not in the cache" file))))
+
+(defun projectile--purge-file-from-cache (file project-root)
+  "Remove FILE from PROJECT-ROOT's cached file list.
+FILE is relative to PROJECT-ROOT.  Returns non-nil when it was listed.
+
+A persistent cache is written out once Emacs is idle rather than here:
+this runs for every file Emacs deletes inside a cached project, and a
+command deleting a few hundred of them would otherwise serialize the
+whole list a few hundred times."
+  (let ((project-cache (gethash project-root projectile-projects-cache)))
+    (when (member file project-cache)
+      (let ((new-cache (remove file project-cache)))
+        (puthash project-root new-cache projectile-projects-cache)
+        (when (projectile-persistent-cache-p)
+          (projectile--schedule-cache-flush project-root))
+        ;; Re-derive watches from the shrunken cache, otherwise the purged
+        ;; file's directory keeps being watched and a later create-event
+        ;; there re-adds the entries we just removed.
+        (projectile--maybe-watch-project project-root new-cache)
+        t))))
 
 ;;;###autoload
 (defun projectile-purge-dir-from-cache (dir)
@@ -2066,21 +2146,44 @@ The cache is created both in memory and on the hard drive."
   "Check if FILE is already in PROJECT cache."
   (member file (gethash project projectile-projects-cache)))
 
+(defun projectile--cancel-cache-flush (project)
+  "Cancel the pending idle-time write of PROJECT's cache, if there is one."
+  (when-let* ((timer (gethash project projectile--pending-cache-flush-timers)))
+    (cancel-timer timer)
+    (remhash project projectile--pending-cache-flush-timers)))
+
+(defun projectile--flush-cache (project)
+  "Write PROJECT's in-memory file list to its cache file.
+Does nothing when there is no list in memory any more (the entry
+expired, say): writing nil would empty a cache file that is still good."
+  (let ((files (gethash project projectile-projects-cache 'missing)))
+    (unless (eq files 'missing)
+      (projectile-serialize files (projectile-project-cache-file project)))))
+
+(defun projectile--flush-pending-caches ()
+  "Write out every cache that is waiting for Emacs to be idle.
+On `kill-emacs-hook', so quitting before the idle timer fires does not
+leave the cache file without the latest additions and removals."
+  (dolist (project (hash-table-keys projectile--pending-cache-flush-timers))
+    (projectile--cancel-cache-flush project)
+    ;; Nothing here may get in the way of Emacs exiting: not an error, and
+    ;; not a remote host that has to be reconnected to first.
+    (when (or (not (file-remote-p project))
+              (file-remote-p project nil t))
+      (ignore-errors (projectile--flush-cache project)))))
+
 (defun projectile--schedule-cache-flush (project)
   "Arrange for PROJECT's in-memory cache to be serialized after Emacs is idle.
 A pending flush for the same PROJECT is cancelled and rescheduled, so that
 adding several files in quick succession only results in a single disk write,
 and the write always uses the latest in-memory contents."
-  (when-let* ((existing (gethash project projectile--pending-cache-flush-timers)))
-    (cancel-timer existing))
+  (projectile--cancel-cache-flush project)
   (puthash project
            (run-with-idle-timer
             30 nil
             (lambda ()
               (remhash project projectile--pending-cache-flush-timers)
-              (projectile-serialize
-               (gethash project projectile-projects-cache)
-               (projectile-project-cache-file project))))
+              (projectile--flush-cache project)))
            projectile--pending-cache-flush-timers))
 
 
@@ -2090,7 +2193,7 @@ and the write always uses the latest in-memory contents."
 ;; keeps `projectile-projects-cache' in sync with the filesystem.  Emacs
 ;; file notifications are not recursive, so a watched project gets one
 ;; watch per directory, derived from the cached file list and bounded by
-;; `projectile-watch-directory-limit'.  Events are debounced per project
+;; `projectile-watch-max-directories'.  Events are debounced per project
 ;; and applied incrementally; anything that can't be applied safely falls
 ;; back to invalidating the project's cache, which rebuilds lazily and
 ;; re-arms the watches on the next cache fill.
@@ -2138,15 +2241,15 @@ only once per project and session."
 One watch per directory, into `projectile--project-watches'.  Any
 watches already registered for PROJECT are replaced.  Does nothing
 beyond a one-time message when the project spans more directories than
-`projectile-watch-directory-limit' or when the platform provides no
+`projectile-watch-max-directories' or when the platform provides no
 usable file notification backend."
   (projectile--unwatch-project project)
   (let ((dirs (projectile--watch-directories project files)))
-    (if (> (length dirs) projectile-watch-directory-limit)
+    (if (> (length dirs) projectile-watch-max-directories)
         (projectile--watch-skipped-once
          project
-         "Not watching %s: %d directories exceed `projectile-watch-directory-limit' (%d)"
-         project (length dirs) projectile-watch-directory-limit)
+         "Not watching %s: %d directories exceed `projectile-watch-max-directories' (%d)"
+         project (length dirs) projectile-watch-max-directories)
       (let ((callback (projectile--watch-make-callback project))
             (failed nil)
             watches)
@@ -2399,9 +2502,9 @@ was reached, or the backend refused)."
      ((let ((default-directory project))
         (null (projectile-remove-ignored (list relative))))
       nil)
-     ((>= (length watches) projectile-watch-directory-limit)
+     ((>= (length watches) projectile-watch-max-directories)
       (throw 'projectile--watch-fallback
-             (format "new directory %s would exceed `projectile-watch-directory-limit'"
+             (format "new directory %s would exceed `projectile-watch-max-directories'"
                      relative)))
      (t
       (let ((descriptor
@@ -2542,7 +2645,7 @@ PROJECT-ROOT defaults to the current project."
 (defun projectile-track-known-projects-find-file-hook (&optional project-root)
   "Function for caching projects with `find-file-hook'.
 PROJECT-ROOT defaults to the current project."
-  (when projectile-track-known-projects-automatically
+  (when projectile-auto-track-known-projects
     (when-let* ((project-root (or project-root (projectile-project-p))))
       (projectile-add-known-project project-root))))
 
@@ -2561,10 +2664,28 @@ is tracked in `projectile--current-project'."
           (run-hook-with-args 'projectile-project-changed-functions
                               project-root previous))))))
 
+(defun projectile--dirconfig-newer-than-cache-p (project-root)
+  "Return non-nil if PROJECT-ROOT's dirconfig changed after its files were cached.
+When the files are cached in memory, what counts is when that cache was
+filled; otherwise it's the persistent cache file, if there is one.  With
+no cache at all there is nothing to be stale."
+  (let ((dirconfig (projectile-dirconfig-file project-root))
+        (cache-time (gethash project-root projectile-projects-cache-time)))
+    (if cache-time
+        ;; The cache time is in whole seconds, so an edit in the second the
+        ;; cache was filled counts as newer: re-indexing once too often
+        ;; beats serving a file list that ignores the edit.
+        (when-let* ((attributes (file-attributes dirconfig)))
+          (time-less-p cache-time (file-attribute-modification-time attributes)))
+      (let ((cache-file (projectile-project-cache-file project-root)))
+        (and (file-exists-p cache-file)
+             (file-newer-than-file-p dirconfig cache-file))))))
+
 (defun projectile-maybe-invalidate-cache (force)
   "Invalidate if FORCE or project's dirconfig newer than cache."
-  (when (or force (file-newer-than-file-p (projectile-dirconfig-file)
-                                          (projectile-project-cache-file)))
+  (when (or force
+            (when-let* ((project-root (projectile-project-root)))
+              (projectile--dirconfig-newer-than-cache-p project-root)))
     (projectile-invalidate-cache nil)))
 
 
@@ -2578,7 +2699,7 @@ is tracked in `projectile--current-project'."
 ;; under every indexing method, including `alien'.
 
 (defcustom projectile-enable-frecency t
-  "When non-nil, rank project files by frecency in completion.
+  "Whether to rank project files by frecency in completion.
 Projectile records file visits per project and sorts completion
 candidates by a combination of visit frequency and recency, so the
 files you work with the most show up first in `projectile-find-file'
@@ -2846,14 +2967,39 @@ When called interactively, always re-scans; the automatic scan (see
 
 
 (defun delete-file-projectile-remove-from-cache (filename &optional _trash)
-  (if (and projectile-enable-caching projectile-auto-update-cache (projectile-project-p))
-      (let* ((project-root (projectile-project-root))
-             (true-filename (file-truename filename))
-             (relative-filename (file-relative-name true-filename project-root)))
-        (if (projectile-file-cached-p relative-filename project-root)
-            (projectile-purge-file-from-cache relative-filename)))))
+  "Drop FILENAME from the file cache of every project that lists it.
+Advice for `delete-file', so it runs for every file Emacs deletes,
+temporary files and auto-saves included; anything not under a project
+with a file list in memory costs a few string comparisons and nothing
+else.
 
-
+The projects are found from FILENAME, not from the current buffer: the
+buffer deleting a file is often not in that file's project at all."
+  (when (and projectile-enable-caching
+             projectile-auto-update-cache
+             (not (hash-table-empty-p projectile-projects-cache)))
+    (let* ((file (expand-file-name filename))
+           ;; Roots are symlink-resolved, so the directory has to be as well
+           ;; (though never over TRAMP).  The last component is left alone: a
+           ;; symlink is listed under its own name, not its target's.
+           ;; This is advice on every deletion in Emacs, so a directory that
+           ;; cannot be resolved must not get in the way of one.
+           (file (or (and (not (file-remote-p file))
+                          (ignore-errors
+                            (expand-file-name
+                             (file-name-nondirectory file)
+                             (file-truename (file-name-directory file)))))
+                     file)))
+      (dolist (root (hash-table-keys projectile-projects-cache))
+        (when (or (string-prefix-p root file)
+                  ;; the same directory in another case, where that is so
+                  (and (string-prefix-p root file t)
+                       (not (file-remote-p root))
+                       (file-name-case-insensitive-p root)))
+          (projectile--purge-file-from-cache
+           (projectile--project-relative-name file root) root))))))
+
+
 ;;; Project root related utilities
 (defun projectile-parent (path)
   "Return the parent directory of PATH.
@@ -3023,9 +3169,25 @@ topmost sequence of matched directories.  Nil otherwise."
                  (not (projectile-file-exists-p (projectile-expand-file-name-wildcard f (projectile-parent dir)))))))))
    (or list projectile-project-root-files-top-down-recurring)))
 
+(defvar projectile--root-override nil
+  "Directory `projectile-project-root' answers with while this is non-nil.
+
+Bound while detecting a subproject's type (see
+`projectile-subproject-type').  Eleven of the registered project types -
+`go', `make', `terraform', `xcode' and the rest - identify themselves
+with a predicate rather than a list of marker file names, and those
+predicates resolve their paths through `projectile-expand-root', which
+walks up to the enclosing project.  Inside a monorepo that walk lands on
+the repository, so a Go module in a subdirectory would be asked whether
+the *repository* has a `go.mod'.  Pinning the root for the duration of
+the detection asks the question about the member instead.")
+
 (defun projectile-project-root (&optional dir)
   "Return the root directory of the project containing DIR, or nil.
 If DIR is not supplied it defaults to `default-directory'.
+
+While `projectile--root-override' is non-nil that directory is returned
+instead, whatever DIR is.
 
 Each function in `projectile-project-root-functions' is tried in order;
 the first non-nil result wins.  Results - including failures - are
@@ -3042,7 +3204,8 @@ Special cases:
   ;; `default-directory' can be nil in some buffers; short-circuit to nil so
   ;; callers get "no project" instead of a `(wrong-type-argument stringp nil)'
   ;; from `file-remote-p' and friends below (#1829).
-  (when-let* ((dir (or dir default-directory)))
+  (or projectile--root-override
+      (when-let* ((dir (or dir default-directory)))
     ;; Back out of any archives, the project will live on the outside and
     ;; searching them is slow.
     (when (and (fboundp 'tramp-archive-file-name-p)
@@ -3106,7 +3269,7 @@ Special cases:
        ;; conventional means, and we assume the failure isn't transient
        ;; / network related, so cache the failure
        (puthash (cons 'none dir) 'none projectile-project-root-cache))))
-      (unless (eq result 'none) result))))
+      (unless (eq result 'none) result)))))
 
 (defun projectile-ensure-project (dir)
   "Ensure that DIR is non-nil.
@@ -3118,7 +3281,7 @@ See also `projectile-acquire-root'."
       dir
     (cond
      ((eq projectile-require-project-root 'prompt) (projectile-completing-read
-                                                    "Switch to project: " projectile-known-projects
+                                                    "Switch to project: " (projectile-known-projects)
                                                     :category 'projectile-project
                                                     :caller 'projectile-read-project))
      (projectile-require-project-root (user-error "Projectile cannot find a project definition in %s" default-directory))
@@ -3175,7 +3338,7 @@ To enable, set `uniquify-dirname-transform' to this function:
   "Get the list of PROJECT-DIR directories that are of interest to the user.
 When the dirconfig file has no `+' keep entries, return a single-
 element list with PROJECT-DIR itself."
-  (let* ((cfg (projectile-parse-dirconfig-file))
+  (let* ((cfg (projectile-parse-dirconfig-file (expand-file-name project-dir)))
          (keep (and cfg (projectile-dirconfig-keep cfg))))
     (if keep
         (mapcar (lambda (subdir) (concat project-dir subdir)) keep)
@@ -3185,9 +3348,12 @@ element list with PROJECT-DIR itself."
   "Checks if DIRECTORY is a string designating a valid directory."
   (and (stringp directory) (file-directory-p directory)))
 
-(defun projectile-dir-files (directory)
+(defun projectile-dir-files (directory &optional root)
   "List the files in DIRECTORY and in its sub-directories.
-Files are returned as relative paths to DIRECTORY."
+Files are returned as relative paths to DIRECTORY.
+ROOT names the project whose ignore rules apply, defaulting to
+DIRECTORY itself - pass it when DIRECTORY is a subdirectory of the
+project being listed."
   (unless (projectile--directory-p directory)
     (user-error "Directory %S does not exist" directory))
   ;; check for a cache hit first if caching is enabled
@@ -3196,10 +3362,10 @@ Files are returned as relative paths to DIRECTORY."
     ;; cache disabled or cache miss
     (or files-list
         (pcase projectile-indexing-method
-          ('native (projectile-dir-files-native directory))
+          ('native (projectile-dir-files-native directory root))
           ;; use external tools to get the project files
           ('hybrid (let ((vcs (projectile-project-vcs directory)))
-                     (projectile-adjust-files directory vcs
+                     (projectile-adjust-files (or root directory) vcs
                                               (projectile-dir-files-alien directory vcs))))
           ('alien (projectile-dir-files-alien directory))
           (_ (user-error "Unsupported indexing method `%S'" projectile-indexing-method))))))
@@ -3207,8 +3373,10 @@ Files are returned as relative paths to DIRECTORY."
 ;;; Native Project Indexing
 ;;
 ;; This corresponds to `projectile-indexing-method' being set to native.
-(defun projectile-dir-files-native (directory)
-  "Get the files under DIRECTORY using just Emacs Lisp."
+(defun projectile-dir-files-native (directory &optional root)
+  "Get the files under DIRECTORY using just Emacs Lisp.
+ROOT names the project whose ignore rules apply, defaulting to
+DIRECTORY itself."
   (let ((progress-reporter
          (make-progress-reporter
           (format "Projectile is indexing %s"
@@ -3222,7 +3390,9 @@ Files are returned as relative paths to DIRECTORY."
         (prefix-len (length (file-name-as-directory (expand-file-name directory)))))
     ;; we need the files with paths relative to the project root
     (mapcar (lambda (file) (substring file prefix-len))
-            (projectile-index-directory directory (projectile-filtering-patterns)
+            (projectile-index-directory directory
+                                        (projectile-filtering-patterns
+                                         (expand-file-name (or root directory)))
                                         progress-reporter))))
 
 (defun projectile--global-ignore-regexp-p (path)
@@ -3263,15 +3433,16 @@ pass through (with `!' translated to `^')."
       (setq i (1+ i)))
     (apply #'concat (nreverse fragments))))
 
-(defun projectile--ignore-pattern-to-regexp (pattern)
-  "Translate an ignore/ensure PATTERN into a regexp.
-The regexp matches root-relative paths using gitignore rules: a
-pattern without a slash matches the file name or any directory
-segment anywhere in the tree, while a pattern containing a slash is
-anchored at the project root (a leading `/' anchors without naming a
-directory of its own).  A trailing slash restricts the match to
-directories (and thus everything below them).  Directories must be
-matched with a trailing slash appended."
+(defun projectile--ignore-pattern-parts (pattern)
+  "Translate an ignore/ensure PATTERN into a cons (ANYWHERE . REGEXP).
+REGEXP matches from the start of a path segment: of any segment when
+ANYWHERE is non-nil, of the first one only otherwise.
+
+The rules are those of gitignore: a pattern without a slash matches the
+file name or any directory segment anywhere in the tree, while a pattern
+containing a slash is anchored at the project root (a leading `/'
+anchors without naming a directory of its own).  A trailing slash
+restricts the match to directories (and thus everything below them)."
   (let* ((dir-only (string-suffix-p "/" pattern))
          (pattern (string-remove-suffix "/" pattern))
          (floating (string-prefix-p "**/" pattern))
@@ -3279,19 +3450,38 @@ matched with a trailing slash appended."
          (rooted (string-prefix-p "/" pattern))
          (pattern (if rooted (substring pattern 1) pattern))
          (anchored (or rooted (string-search "/" pattern))))
-    (concat (cond (floating "\\`\\(?:.*/\\)?")
-                  (anchored "\\`")
-                  (t "\\(?:\\`\\|/\\)"))
-            (projectile--glob-to-regexp pattern)
-            (if dir-only "/" "\\(?:/\\|\\'\\)"))))
+    (cons (not (or floating anchored))
+          (concat (when floating "\\(?:.*/\\)?")
+                  (projectile--glob-to-regexp pattern)
+                  (if dir-only "/" "\\(?:/\\|\\'\\)")))))
 
 (defun projectile--compile-ignore-patterns (patterns)
   "Compile the gitignore-style PATTERNS into a single regexp.
 Return nil when PATTERNS is empty.  The regexp matches a
 root-relative path when any of PATTERNS does; pass directory paths
-with a trailing slash so directory-only patterns can match them."
+with a trailing slash so directory-only patterns can match them.
+See `projectile--ignore-pattern-parts' for the matching rules.
+
+The patterns share their anchor instead of each carrying its own.  The
+regexp is tried at every position of every path, and with an anchor per
+pattern each of those tries went through all the patterns before
+failing; now it fails on the first character unless a path segment
+starts there.  With the default ignore lists that is several times
+faster, which shows on a project of tens of thousands of files."
   (when patterns
-    (mapconcat #'projectile--ignore-pattern-to-regexp patterns "\\|")))
+    (let (anywhere rooted)
+      (dolist (pattern patterns)
+        (pcase-let ((`(,any . ,regexp) (projectile--ignore-pattern-parts pattern)))
+          (if any (push regexp anywhere) (push regexp rooted))))
+      (string-join
+       (delq nil
+             (list (when anywhere
+                     (concat "\\(?:\\`\\|/\\)\\(?:"
+                             (string-join (nreverse anywhere) "\\|") "\\)"))
+                   (when rooted
+                     (concat "\\`\\(?:"
+                             (string-join (nreverse rooted) "\\|") "\\)"))))
+       "\\|"))))
 
 (defun projectile-index-directory (directory patterns progress-reporter)
   "Index DIRECTORY taking into account PATTERNS.
@@ -3388,12 +3578,37 @@ for the regexps matched below."
 ;; alien keeps doing no Lisp-side filtering.  Only the tools that can't express
 ;; exclusions fall back to filtering in Emacs.
 
+(defun projectile--ext-command-program (command)
+  "Return the name of the program COMMAND runs.
+The name loses its directory and a Windows `.exe' suffix, so `git.exe'
+and `/usr/bin/git' both come back as \"git\".  COMMAND may be nil, in
+which case so is the result."
+  (when-let* ((command)
+              (program (car (split-string command))))
+    (string-remove-suffix ".exe" (file-name-nondirectory program))))
+
 (defun projectile--fd-command-p (command)
-  "Return non-nil when COMMAND is one of Projectile's `fd' recipes.
-Recognised by the `--strip-cwd-prefix' flag Projectile puts in them, the
-same way `projectile--ext-command-line' does.  COMMAND may be nil, which
-is how Projectile spells \"external-command indexing is disabled\"."
-  (and command (string-match-p "--strip-cwd-prefix\\b" command)))
+  "Return non-nil when COMMAND runs `fd'.
+Recognised by the program it runs (`fd', or `fdfind' as Debian names it),
+or by the `--strip-cwd-prefix' flag Projectile puts in its `fd' recipes,
+which also catches an `fd' installed under some other name.  COMMAND may
+be nil, which is how Projectile spells \"external-command indexing is
+disabled\"."
+  (and command
+       (or (member (projectile--ext-command-program command) '("fd" "fdfind"))
+           (string-match-p "--strip-cwd-prefix\\b" command))))
+
+(defun projectile--alien-exclude-style (vcs command)
+  "Return the kind of exclusion arguments COMMAND for VCS accepts, or nil.
+The result is `fd' for an `fd' command, `git' for a `git' command in a
+git project, and nil for a command with no way to express exclusions.
+It goes by the program COMMAND runs rather than by VCS alone, since a
+git project may well be listed by `fd' or something else (see #2187)."
+  (cond
+   ((projectile--fd-command-p command) 'fd)
+   ((and (eq vcs 'git)
+         (equal (projectile--ext-command-program command) "git"))
+    'git)))
 
 (defun projectile--alien-exclude-glob (glob style)
   "Translate GLOB into an exclusion pattern of the given STYLE.
@@ -3429,25 +3644,23 @@ Lisp instead (see `projectile--maybe-remove-ignored').
 VCS is the project's version-control system as returned by
 `projectile-project-vcs'."
   (when globs
-    (cond
-     ;; `fd' takes repeated `--exclude' globs.  Checked before VCS because
-     ;; git projects use fd too when `projectile-git-use-fd' is on.
-     ((projectile--fd-command-p command)
-      (mapconcat (lambda (glob)
-                   (concat "-E " (shell-quote-argument
-                                  (projectile--alien-exclude-glob glob 'fd))))
-                 globs " "))
-     ;; `git ls-files' takes exclude pathspecs.  A pathspec list made up
-     ;; entirely of exclusions still lists everything else, so there's no
-     ;; need to add a positive pathspec alongside them.
-     ((eq vcs 'git)
-      (concat "-- "
-              (mapconcat (lambda (glob)
-                           (shell-quote-argument
-                            (concat ":(exclude,glob)"
-                                    (projectile--alien-exclude-glob glob 'git))))
-                         globs " ")))
-     (t nil))))
+    (pcase (projectile--alien-exclude-style vcs command)
+      ;; `fd' takes repeated `--exclude' globs.
+      ('fd
+       (mapconcat (lambda (glob)
+                    (concat "-E " (shell-quote-argument
+                                   (projectile--alien-exclude-glob glob 'fd))))
+                  globs " "))
+      ;; `git ls-files' takes exclude pathspecs.  A pathspec list made up
+      ;; entirely of exclusions still lists everything else, so there's no
+      ;; need to add a positive pathspec alongside them.
+      ('git
+       (concat "-- "
+               (mapconcat (lambda (glob)
+                            (shell-quote-argument
+                             (concat ":(exclude,glob)"
+                                     (projectile--alien-exclude-glob glob 'git))))
+                          globs " "))))))
 
 (defun projectile--alien-ext-command (vcs directory)
   "Return the external listing command for DIRECTORY, honoring ignore rules.
@@ -3479,7 +3692,7 @@ nor `fd --exclude' has a way to un-exclude a path), so such a project is
 filtered in Lisp, where the ensure patterns can rescue the files the
 ignore patterns matched.  DIRECTORY is the project root the ensure
 entries are read from; it defaults to `default-directory'."
-  (and (or (projectile--fd-command-p command) (eq vcs 'git))
+  (and (projectile--alien-exclude-style vcs command)
        (null (projectile--ensure-patterns directory))
        t))
 
@@ -3631,6 +3844,8 @@ sub-modules there)."
   (pcase vcs
     ('git projectile-git-ignored-command)
     ('hg projectile-hg-ignored-command)
+    ('sapling projectile-sapling-ignored-command)
+    ('bzr projectile-bzr-ignored-command)
     ('svn projectile-svn-ignored-command)
     (_ nil)))
 
@@ -3820,11 +4035,11 @@ would be taken as the search pattern, and `fd' 9+ additionally rejects
 for `fd' commands we drop `--strip-cwd-prefix' (Projectile strips the
 `./' prefix from the output anyway) and pass the directories via
 `--search-path', which is unambiguous regardless of whether the command
-already carries a search pattern.  `fd' commands are recognised by the
-`--strip-cwd-prefix' flag Projectile puts in its default `fd' recipes."
+already carries a search pattern.  `fd' commands are recognised by
+`projectile--fd-command-p'."
   (if (not pathspecs)
       command
-    (if (string-match-p "--strip-cwd-prefix\\b" command)
+    (if (projectile--fd-command-p command)
         (concat (projectile--strip-fd-cwd-prefix-flag command) " "
                 (mapconcat (lambda (path)
                              (concat "--search-path " (shell-quote-argument path)))
@@ -3841,12 +4056,39 @@ tidy."
    ""
    command t t))
 
+(defun projectile--decode-ext-command-output (output)
+  "Return OUTPUT with its file names decoded, if Emacs left them undecoded.
+
+The indexing commands separate file names with NUL.  When the coding
+system of a process is left for Emacs to detect, which is the default on
+Windows, the NULs make it take the output for binary data and insert the
+bytes as they are.  Every name with a non-ASCII character then shows up
+as octal escapes (\"\\321\\202.txt\"), in the prompts and in the cache.
+
+Such output is decoded here instead: as UTF-8, which is what git, fd and
+rg write whatever the locale, and failing that as whatever Emacs detects
+once the NULs are not held against it.  Output that was decoded on the
+way in is returned as is."
+  (let ((bytes (ignore-errors (string-to-unibyte output))))
+    (if (not (and bytes (string-match-p "[^[:ascii:]]" bytes)))
+        output
+      (let ((decoded (decode-coding-string bytes 'utf-8)))
+        ;; Bytes that are not valid UTF-8 survive that as raw bytes.
+        (if (string-match-p "[\x3fff80-\x3fffff]" decoded)
+            (let ((inhibit-null-byte-detection t))
+              ;; Detection tags the text with the charset it settled on,
+              ;; which has no business in a file name.
+              (substring-no-properties
+               (decode-coding-string bytes 'undecided)))
+          decoded)))))
+
 (defun projectile--ext-command-output-files ()
   "Parse an indexing command's stdout in the current buffer into a file list.
 Splits the output on NUL, drops empty records, and strips a leading
 \"./\" from each path.  Shared by `projectile-files-via-ext-command' and
 its asynchronous counterpart so both produce identical results."
-  (let ((shell-output (buffer-substring (point-min) (point-max))))
+  (let ((shell-output (projectile--decode-ext-command-output
+                       (buffer-substring (point-min) (point-max)))))
     (mapcar (lambda (f)
               (string-remove-prefix "./" f))
             (split-string (string-trim shell-output) "\0" t))))
@@ -4298,19 +4540,25 @@ PROJECT-ROOT defaults to the current project."
 
 (defun projectile-adjust-files (project vcs files)
   "First remove ignored files from FILES, then add back unignored files."
-  (projectile-add-unignored project vcs (projectile-remove-ignored files)))
+  (projectile-add-unignored project vcs (projectile-remove-ignored files project)))
 
-(defun projectile-remove-ignored (files)
+(defun projectile-remove-ignored (files &optional root)
   "Remove ignored files and folders from FILES.
 
 FILES are paths relative to the project root.  They are matched against
 the project's ignore patterns (see `projectile--ignore-patterns'), the
 same gitignore-style rules the native indexer and the alien push-down
-apply; `!' ensure patterns rescue files from them."
+apply; `!' ensure patterns rescue files from them.
+
+ROOT names the project whose rules apply, defaulting to the current one.
+Pass it whenever the files being filtered belong to a project other than
+the one you are visiting - listing another project's files otherwise
+filters them by the rules of the project you happen to be in, and with
+caching on stores that wrong answer under the other project's key."
   (let* (;; Ignore matching is case-sensitive; `string-match-p' would
          ;; otherwise fold case, since `case-fold-search' defaults to t.
          (case-fold-search nil)
-         (filtering-patterns (projectile-filtering-patterns))
+         (filtering-patterns (projectile-filtering-patterns root))
          (ignore-re (projectile--compile-ignore-patterns
                      (car filtering-patterns)))
          (ensure-re (projectile--compile-ignore-patterns
@@ -4353,7 +4601,8 @@ this case unignored files will be absent from FILES."
                           (projectile-keep-ignored-directories
                            project
                            vcs
-                           (projectile-unignored-directories-rel)))))
+                           (projectile-unignored-directories-rel))
+                          project)))
     (append files unignored-files unignored-paths)))
 
 (defun projectile-buffers-with-file (buffers)
@@ -4364,6 +4613,13 @@ this case unignored files will be absent from FILES."
   "Return only those BUFFERS backed by files or processes."
   (seq-filter (lambda (b) (or (buffer-file-name b)
                                     (get-buffer-process b))) buffers))
+
+;;; Project buffers
+;;
+;; Which of Emacs's buffers belong to the project, and the filtering that
+;; decides it.  Consumed by the buffer-switching, killing and saving
+;; commands, and by the ibuffer integration.
+
 
 (defun projectile-project-buffers (&optional project)
   "Get a list of a project's buffers.
@@ -4472,13 +4728,14 @@ opened through use of recentf."
   "Read the name of a buffer to switch to, prompting with PROMPT.
 
 This function excludes the current buffer from the offered
-choices."
-  (projectile-completing-read
-   prompt
-   (delete (buffer-name (current-buffer))
-           (projectile-project-buffer-names))
-   :category 'buffer
-   :caller 'projectile-read-buffer))
+choices.  The default is the project's most recently selected buffer
+other than the current one."
+  (let ((names (delete (buffer-name (current-buffer))
+                       (projectile-project-buffer-names))))
+    (projectile-completing-read prompt names
+                                :category 'buffer
+                                :default (car names)
+                                :caller 'projectile-read-buffer)))
 
 ;;; Other window/frame display variants
 ;;
@@ -4593,6 +4850,13 @@ With a prefix argument, show NLINES of context."
                  (car (occur-read-primary-args))
                  nlines)))
 
+;;; Ignore and ensure rules
+;;
+;; Which paths a project's commands may touch.  The rules come from the
+;; globally ignored lists and from the `-'/`!' entries of the dirconfig, and
+;; are normalised here into the gitignore-style patterns every indexing
+;; method and every external tool Projectile drives is configured from.
+
 (defun projectile-normalise-paths (patterns)
   "Remove leading `/' from the elements of PATTERNS."
   ;; TODO: Replace delq+mapcar with seq-keep when Emacs 29.1 is the minimum version
@@ -4676,14 +4940,14 @@ directory counts as ignored."
    projectile-globally-ignored-directories
    projectile-globally-unignored-directories))
 
-(defun projectile--dirconfig-ignore ()
-  "Return the IGNORE entries from the project's dirconfig, or nil."
-  (when-let* ((cfg (projectile-parse-dirconfig-file)))
+(defun projectile--dirconfig-ignore (&optional root)
+  "Return the IGNORE entries from ROOT's dirconfig, or nil."
+  (when-let* ((cfg (projectile-parse-dirconfig-file root)))
     (projectile-dirconfig-ignore cfg)))
 
-(defun projectile--dirconfig-ensure ()
-  "Return the ENSURE entries from the project's dirconfig, or nil."
-  (when-let* ((cfg (projectile-parse-dirconfig-file)))
+(defun projectile--dirconfig-ensure (&optional root)
+  "Return the ENSURE entries from ROOT's dirconfig, or nil."
+  (when-let* ((cfg (projectile-parse-dirconfig-file root)))
     (projectile-dirconfig-ensure cfg)))
 
 (defun projectile-unignored-files ()
@@ -4754,23 +5018,21 @@ to an external tool.
 
 ROOT defaults to the current project's root and only matters for the
 dirconfig entries; outside a project the global patterns are returned on
-their own.  See `projectile--ignore-pattern-to-regexp' for the matching
+their own.  See `projectile--ignore-pattern-parts' for the matching
 rules."
-  (let ((default-directory (or root default-directory)))
-    (append
-     (mapcar (lambda (name) (concat (directory-file-name name) "/"))
-             (projectile-globally-ignored-directory-names))
-     (seq-difference projectile-globally-ignored-files
-                     projectile-globally-unignored-files)
-     (projectile--globally-ignored-file-suffixes-glob)
-     (projectile--dirconfig-ignore))))
+  (append
+   (mapcar (lambda (name) (concat (directory-file-name name) "/"))
+           (projectile-globally-ignored-directory-names))
+   (seq-difference projectile-globally-ignored-files
+                   projectile-globally-unignored-files)
+   (projectile--globally-ignored-file-suffixes-glob)
+   (projectile--dirconfig-ignore root)))
 
 (defun projectile--ensure-patterns (&optional root)
   "Return ROOT's ensure rules as a list of gitignore-style patterns.
 These are the `!' entries of the project's dirconfig; a path they match
 is kept even when `projectile--ignore-patterns' also matches it."
-  (let ((default-directory (or root default-directory)))
-    (projectile--dirconfig-ensure)))
+  (projectile--dirconfig-ensure root))
 
 (defun projectile-filtering-patterns (&optional root)
   "Return ROOT's ignore and ensure patterns as a cons cell."
@@ -4783,9 +5045,17 @@ is kept even when `projectile--ignore-patterns' also matches it."
                     (projectile-expand-paths (projectile-files-to-ensure)))))
 
 
-(defun projectile-dirconfig-file ()
-  "Return the absolute path to the project's dirconfig file."
-  (expand-file-name projectile-dirconfig-file (projectile-project-root)))
+;;; The dirconfig file
+;;
+;; Reading and parsing a project's `.projectile': classifying its lines into
+;; keep/ignore/ensure entries, caching the parse against the file's mtime,
+;; and warning about the entry forms that no longer mean what they look like.
+
+(defun projectile-dirconfig-file (&optional root)
+  "Return the absolute path to ROOT's dirconfig file.
+ROOT defaults to the current project's root."
+  (expand-file-name projectile-dirconfig-file
+                    (or root (projectile-project-root))))
 
 (cl-defstruct projectile-dirconfig
   "Parsed contents of a project's dirconfig file.
@@ -4858,10 +5128,11 @@ compatibility but are tracked separately so callers can warn."
      :ensure            (nreverse ensure)
      :prefixless-ignore (nreverse prefixless))))
 
-(defun projectile--parse-dirconfig-file-uncached ()
-  "Parse the dirconfig file without caching.
-Return a `projectile-dirconfig' or nil if the file doesn't exist."
-  (let ((dirconfig (projectile-dirconfig-file)))
+(defun projectile--parse-dirconfig-file-uncached (&optional root)
+  "Parse ROOT's dirconfig file without caching.
+Return a `projectile-dirconfig' or nil if the file doesn't exist.
+ROOT defaults to the current project."
+  (let ((dirconfig (projectile-dirconfig-file root)))
     (when (projectile-file-exists-p dirconfig)
       (projectile--parse-dirconfig-string
        (with-temp-buffer
@@ -4890,8 +5161,11 @@ to nil to silence this warning."
                         ", "))
      :warning)))
 
-(defun projectile-parse-dirconfig-file ()
-  "Parse project ignore file and return its rules.
+(defun projectile-parse-dirconfig-file (&optional root)
+  "Parse ROOT's ignore file and return its rules.
+ROOT defaults to the current project; pass it to read the rules of a
+project you are not visiting, which is what listing the files of several
+projects at once needs.
 
 The return value is a `projectile-dirconfig' struct with three
 slots: KEEP (subdirectories to restrict the project to), IGNORE
@@ -4912,8 +5186,8 @@ are treated as comments.
 
 Results are cached per project root and invalidated when the
 dirconfig file's modification time changes."
-  (let* ((dirconfig (projectile-dirconfig-file))
-         (project-root (projectile-project-root))
+  (let* ((project-root (or root (projectile-project-root)))
+         (dirconfig (projectile-dirconfig-file project-root))
          (cached (gethash project-root projectile--dirconfig-cache))
          (attrs (file-attributes dirconfig))
          (mtime (when attrs (file-attribute-modification-time attrs)))
@@ -4922,7 +5196,7 @@ dirconfig file's modification time changes."
                             (equal cached-dirconfig dirconfig)
                             (equal cached-mtime mtime))
                        cached-result
-                     (let ((parsed (projectile--parse-dirconfig-file-uncached)))
+                     (let ((parsed (projectile--parse-dirconfig-file-uncached project-root)))
                        (when mtime
                          (puthash project-root
                                   (list dirconfig mtime parsed)
@@ -4931,6 +5205,8 @@ dirconfig file's modification time changes."
     (projectile--maybe-warn-prefixless-entries project-root result)
     (projectile--maybe-warn-glob-keep-entries project-root result)
     result))
+
+;;; Path expansion and completion
 
 (defun projectile-expand-root (name &optional dir)
   "Expand NAME to project root.
@@ -4941,7 +5217,26 @@ Never use on many files since it's going to recalculate the
 project-root for every file."
   (expand-file-name name (projectile-project-root dir)))
 
-(cl-defun projectile-completing-read (prompt choices &key initial-input action caller sort-function annotation-function (category 'project-file))
+(defun projectile--suggestions-before-completions (suggestions)
+  "Return a `minibuffer-default-add-function' that offers SUGGESTIONS first.
+SUGGESTIONS is a function returning a list of strings.  It is called in
+the buffer the minibuffer was entered from, the first time
+\\`M-n' runs out of defaults, so a prompt answered without it never pays
+for them.  The usual walk through the completion candidates follows."
+  (lambda ()
+    (let ((suggested (when-let* ((window (minibuffer-selected-window)))
+                       (with-selected-window window
+                         ;; a suggestion is not worth a remote connection
+                         (let ((non-essential t))
+                           (funcall suggestions))))))
+      ;; The defaults lead the list `minibuffer-default-add-completions'
+      ;; returns too, and naming them first keeps them ahead of the
+      ;; suggestions once the duplicates go.
+      (delete-dups (append (ensure-list minibuffer-default)
+                           suggested
+                           (minibuffer-default-add-completions))))))
+
+(cl-defun projectile-completing-read (prompt choices &key initial-input action caller sort-function annotation-function (category 'project-file) default suggestions)
   "Present a project tailored PROMPT with CHOICES.
 
 Reads with `completing-read', unless `projectile-completion-system' is a
@@ -4965,26 +5260,45 @@ appropriately; it defaults to `project-file' (the candidates are project
 files) and should be overridden when they are not - e.g. `buffer' for a
 buffer switch or `file' for a directory.  A nil CATEGORY omits it.
 
+DEFAULT is the answer an empty input stands for, as in
+`completing-read'; it is shown in the prompt.  SUGGESTIONS is a function
+returning further likely answers, offered after DEFAULT on \\`M-n'.  It
+is only called when the user gets that far, in the buffer the command
+was invoked from.  Neither reaches a function set as
+`projectile-completion-system'.
+
 CALLER is accepted for backward compatibility but no longer used."
   (ignore caller)
   (let* ((prompt (projectile-prepend-project-name prompt))
          (res (if (functionp projectile-completion-system)
                   (funcall projectile-completion-system prompt choices)
-                (completing-read
-                 prompt
-                 (lambda (string pred action)
-                   ;; The completion category lets packages like marginalia
-                   ;; and embark enhance how candidates are presented.
-                   (if (eq action 'metadata)
-                       `(metadata ,@(when category `((category . ,category)))
-                                  ,@(when annotation-function
-                                      `((annotation-function . ,annotation-function)))
-                                  ,@(when sort-function
-                                      `((display-sort-function . ,sort-function)
-                                        (cycle-sort-function . ,sort-function))))
-                     (complete-with-action action choices string pred)))
-                 nil nil initial-input))))
+                (minibuffer-with-setup-hook
+                    (lambda ()
+                      (when suggestions
+                        (setq-local minibuffer-default-add-function
+                                    (projectile--suggestions-before-completions
+                                     suggestions))))
+                  (completing-read
+                   (if default
+                       (format-prompt (replace-regexp-in-string
+                                       " *: *\\'" "" prompt)
+                                      default)
+                     prompt)
+                   (lambda (string pred action)
+                     ;; The completion category lets packages like marginalia
+                     ;; and embark enhance how candidates are presented.
+                     (if (eq action 'metadata)
+                         `(metadata ,@(when category `((category . ,category)))
+                                    ,@(when annotation-function
+                                        `((annotation-function . ,annotation-function)))
+                                    ,@(when sort-function
+                                        `((display-sort-function . ,sort-function)
+                                          (cycle-sort-function . ,sort-function))))
+                       (complete-with-action action choices string pred)))
+                   nil nil initial-input nil default)))))
     (if action (funcall action res) res)))
+
+;;; Listing a project's files and directories
 
 (defun projectile-project-files (project-root)
   "Return a list of files for the PROJECT-ROOT."
@@ -5050,7 +5364,7 @@ CALLER is accepted for backward compatibility but no longer used."
                   ;; equivalent to the batched call above.
                   (mapcan
                    (lambda (dir)
-                     (let ((files (projectile-dir-files dir)))
+                     (let ((files (projectile-dir-files dir project-root)))
                        ;; `projectile-dir-files' already returns paths
                        ;; relative to DIR, so when DIR is the project root
                        ;; itself (the single-directory case - native, or
@@ -5082,9 +5396,17 @@ CALLER is accepted for backward compatibility but no longer used."
         files
       (projectile-sort-files files))))
 
+(defvar projectile--listed-files nil
+  "A project root consed onto a listing of its files already in hand.
+Bound around code that asks for `projectile-current-project-files' while
+its caller holds the list, so the project is not listed again.")
+
 (defun projectile-current-project-files ()
   "Return a list of the files in the current project."
-  (projectile-project-files (projectile-acquire-root)))
+  (let ((root (projectile-acquire-root)))
+    (if (equal root (car projectile--listed-files))
+        (cdr projectile--listed-files)
+      (projectile-project-files root))))
 
 (defun projectile-process-current-project-files (action)
   "Process the current project's files using ACTION."
@@ -5327,6 +5649,62 @@ See `projectile-find-file-dwim' for the details of how the file at
 point is used to narrow down the candidates."
   (projectile--find-file-dwim invalidate-cache #'find-file-other-window))
 
+(defun projectile--files-named-at-point (files project-root)
+  "Return the ones among FILES that the text at point names.
+FILES are relative to PROJECT-ROOT.  A name matches the files whose path
+ends with it, so a bare file name and a path relative to some directory
+both find their file.  The extension may be left out, which covers a
+`require' or an import.  A trailing line number is ignored, and so is
+the punctuation of the sentence the name sits in."
+  (when-let* ((name (thing-at-point 'filename t))
+              (name (if (file-name-absolute-p name)
+                        (let ((root (expand-file-name project-root))
+                              ;; the root is a truename; what was typed
+                              ;; into a buffer need not be
+                              (name (if (file-remote-p name)
+                                        name
+                                      (file-truename name))))
+                          (and (string-prefix-p root name)
+                               (file-relative-name name root)))
+                      name))
+              (name (replace-regexp-in-string
+                     "\\`\\(?:\\.\\.?/\\)+\\|\\(?::[0-9]+.*\\|[:,.]+\\)\\'"
+                     "" name))
+              ((not (string-empty-p name))))
+    ;; One regexp rather than a few string operations per file: this runs
+    ;; over every file of the project.
+    (let ((regexp (concat "\\(?:\\`\\|/\\)" (regexp-quote name)
+                          "\\(?:\\.[^./]*\\)?\\'"))
+          (case-fold-search nil))
+      (seq-filter (lambda (file) (string-match-p regexp file)) files))))
+
+(defun projectile--find-file-suggestions (project-root files)
+  "Return the ones among FILES most likely wanted from the current buffer.
+FILES are the files of the project at PROJECT-ROOT.  Those are the files
+named at point, then the test or the implementation of the file being
+visited, then its other files (see `projectile-get-other-files')."
+  (let* ((visited (buffer-file-name))
+         (related
+          ;; Ask what project the file is in, not the buffer:
+          ;; `default-directory' is rebound while switching projects.
+          (when (and visited
+                     (equal (projectile-project-root
+                             (file-name-directory visited))
+                            project-root))
+            ;; Some project types signal when they know of no counterpart,
+            ;; which is no reason to fail a prompt that merely asked.
+            (let ((projectile--listed-files (cons project-root files)))
+              (append (ignore-errors
+                        (if (projectile-test-file-p visited)
+                            (projectile--find-matching-file visited)
+                          (projectile--find-matching-test visited)))
+                      (ignore-errors
+                        (projectile-get-other-files visited)))))))
+    (delete-dups
+     (append (seq-take (projectile--files-named-at-point files project-root) 5)
+             ;; a counterpart that does not exist yet is not one to find
+             (seq-intersection related files)))))
+
 (defun projectile--find-file (invalidate-cache &optional ff-variant)
   "Jump to a project's file using completion.
 With INVALIDATE-CACHE invalidates the cache first.  With FF-VARIANT set to a
@@ -5335,11 +5713,15 @@ would be `find-file-other-window' or `find-file-other-frame'"
   (interactive "P")
   (projectile-maybe-invalidate-cache invalidate-cache)
   (let* ((project-root (projectile-acquire-root))
-         (file (projectile-completing-read "Find file: "
-                                           (projectile-project-files project-root)
+         (files (projectile-project-files project-root))
+         (file (projectile-completing-read "Find file: " files
                                            :caller 'projectile-read-file
                                            :sort-function
-                                           (projectile--frecency-sort-function project-root)))
+                                           (projectile--frecency-sort-function project-root)
+                                           :suggestions
+                                           (lambda ()
+                                             (projectile--find-file-suggestions
+                                              project-root files))))
          (ff (or ff-variant #'find-file)))
     (when file
       (funcall ff (expand-file-name file project-root))
@@ -5526,7 +5908,7 @@ With a prefix arg INVALIDATE-CACHE invalidates the cache first."
 
 (defun projectile-test-files (files)
   "Return only the test FILES."
-  (seq-filter 'projectile-test-file-p files))
+  (seq-filter (projectile--test-file-predicate) files))
 
 (defun projectile--merge-related-files-fns (related-files-fns)
   "Merge multiple RELATED-FILES-FNS into one function."
@@ -5543,17 +5925,24 @@ With a prefix arg INVALIDATE-CACHE invalidates the cache first."
 (defun projectile--related-files-plist (project-root file)
   "Return a plist containing all related files information for FILE.
 PROJECT-ROOT is the project root."
-  (if-let* ((rel-path (if (file-name-absolute-p file)
-                         (file-relative-name file project-root)
-                       file))
-           (custom-function (funcall projectile-related-files-function (projectile-project-type))))
-      (funcall (cond ((functionp custom-function)
-                      custom-function)
-                     ((consp custom-function)
-                      (projectile--merge-related-files-fns custom-function))
-                     (t
-                      (error "Unsupported value type of :related-files-fn")))
-               rel-path)))
+  (when-let* ((related-fn (projectile--related-files-fn
+                           (projectile-project-type))))
+    (funcall related-fn (if (file-name-absolute-p file)
+                            (file-relative-name file project-root)
+                          file))))
+
+(defun projectile--related-files-fn (project-type)
+  "Return the one function answering for PROJECT-TYPE's related files, or nil.
+A type can register a single function or a list of them; a list is
+merged, so the caller always has one function to call with a path."
+  (when-let* ((custom-function (funcall projectile-related-files-function
+                                        project-type)))
+    (cond ((functionp custom-function)
+           custom-function)
+          ((consp custom-function)
+           (projectile--merge-related-files-fns custom-function))
+          (t
+           (error "Unsupported value type of :related-files-fn")))))
 
 (defun projectile--related-files-plist-by-kind (file kind)
   "Return a plist containing :paths and/or :predicate of KIND for FILE."
@@ -5608,7 +5997,8 @@ If KIND is not provided, a list of possible kinds can be chosen."
     (if-let* ((available-kinds (projectile--related-files-kinds file)))
         (setq kind (if (= (length available-kinds) 1)
                        (car available-kinds)
-                     (intern (projectile-completing-read "Kind :" available-kinds
+                     (intern (projectile-completing-read "Kind: " available-kinds
+                                                         :category nil
                                                          :caller 'projectile-read-file))))
       (user-error "No related files found")))
 
@@ -5783,14 +6173,6 @@ so the key is that directory's path with its final segment singularized;
         (concat (or (file-name-directory resource-dir) "")
                 (projectile--singularize
                  (file-name-nondirectory resource-dir)))))))
-
-(defun projectile--django-app-key (rel-path)
-  "Return the Django app directory of REL-PATH.
-This is REL-PATH's parent directory (without a trailing slash), so
-\"polls/models.py\" keys as \"polls\" and a nested \"apps/polls/models.py\"
-keys as \"apps/polls\" without colliding with a different \"polls\" app."
-  (when-let* ((dir (file-name-directory rel-path)))
-    (directory-file-name dir)))
 
 (defun projectile--parent-directory-key (rel-path)
   "Return REL-PATH\\='s parent directory, without a trailing slash.
@@ -6116,6 +6498,7 @@ Return the chosen (KIND . SPEC) entry."
                             (projectile--file-kind-name (car entry)))
                           file-kinds))
            (choice (projectile-completing-read prompt names
+                                               :category nil
                                                :caller 'projectile-find-file-of-kind)))
       (assq (intern (concat ":" choice)) file-kinds))))
 
@@ -6166,6 +6549,7 @@ arg INVALIDATE-CACHE invalidates the cache first."
                         candidates))
          (choice (projectile-completing-read
                   "Related file kind: " names
+                  :category nil
                   :caller 'projectile-toggle-related-file)))
     (alist-get (intern (concat ":" choice)) candidates)))
 
@@ -6208,17 +6592,44 @@ for the kind, and repeated invocations cycle through them in table order."
 
 (defun projectile-test-file-p (file)
   "Check if FILE is a test file."
-  (let ((kinds (projectile--related-files-kinds file)))
-    (cond ((member :impl kinds) t)
-          ((member :test kinds) nil)
-          (t (or (seq-some (lambda (pat) (string-prefix-p pat (file-name-nondirectory file)))
-                          (delq nil (list (funcall projectile-test-prefix-function (projectile-project-type)))))
-                 (seq-some (lambda (pat) (string-suffix-p pat (file-name-sans-extension (file-name-nondirectory file))))
-                          (delq nil (list (funcall projectile-test-suffix-function (projectile-project-type))))))))))
+  (funcall (projectile--test-file-predicate) file))
+
+(defun projectile--test-file-predicate ()
+  "Return a function telling whether a file of the current project is a test.
+Everything that is the same for every file - the project root, its type,
+and the type's related-files function and test prefix and suffix - is
+looked up here, once, so filtering a whole project does not look it up
+again for each file."
+  (let* ((root (projectile-project-root))
+         (type (projectile-project-type))
+         (related-fn (and root (projectile--related-files-fn type)))
+         (prefix (funcall projectile-test-prefix-function type))
+         (suffix (funcall projectile-test-suffix-function type)))
+    (lambda (file)
+      (let ((plist (and related-fn
+                        (funcall related-fn
+                                 (if (file-name-absolute-p file)
+                                     (file-relative-name file root)
+                                   file)))))
+        (cond ((plist-member plist :impl) t)
+              ((plist-member plist :test) nil)
+              (t (let ((name (file-name-nondirectory file)))
+                   (or (and prefix (string-prefix-p prefix name))
+                       (and suffix
+                            (string-suffix-p
+                             suffix (file-name-sans-extension name)))))))))))
 
 (defun projectile-current-project-test-files ()
   "Return a list of test files for the current project."
   (projectile-test-files (projectile-current-project-files)))
+
+;;; Project types
+;;
+;; What a project type is - a set of markers that recognise it plus the
+;; commands and conventions that follow - and the machinery for declaring
+;; one.  The types Projectile ships with are registered further down, in
+;; their own section.
+
 
 (defvar projectile-project-types nil
   "An alist holding all project types that are known to Projectile.
@@ -6265,55 +6676,14 @@ Returns nil for a predicate marker, which has no file names to give."
 
 (cl-defun projectile--build-project-plist
     (marker-files &key project-file compilation-dir configure compile install package test run test-suffix test-prefix src-dir test-dir src-extension test-extension related-files-fn file-kinds tasks)
-  "Return a project type plist with the provided arguments.
+  "Return a project type plist built from MARKER-FILES and the keyword arguments.
 
-A project type is defined by PROJECT-TYPE, a set of MARKER-FILES,
-and optional keyword arguments.
-
-MARKER-FILES is either a list of files or a predicate function.  When it
-is a list, ALL of the listed files must be present in the project root for
-the type to match (logical AND) - so a single-file marker like `(\"Foo\")'
-is the common case.  A list element may itself be an alternatives clause
-of the form (:any FILE...), which is satisfied when any one of its FILEs
-is present, so `((:any \"build.gradle\" \"build.gradle.kts\"))' matches a
-project with either of them.  For anything more involved, don't pass a
-list; use a predicate function instead.  The predicate is called with the
-project root as its single argument and should return non-nil when the
-project is of this type.
-
-The optional keyword arguments are:
-PROJECT-FILE the main project file in the root project directory.  It may be a
-             single file or a list of possible files.  When omitted it
-             defaults to the first marker file.  Pass the symbol `none'
-             to opt out, so the type is detected but contributes no
-             project-root marker (e.g. when its marker also appears
-             outside real projects).
-COMPILATION-DIR the directory to run the tests- and compilations in,
-CONFIGURE which specifies a command that configures the project
-          `%s' in the command will be substituted with (projectile-project-root)
-          before the command is run,
-COMPILE which specifies a command that builds the project,
-INSTALL which specifies a command to install the project.
-PACKAGE which specifies a command to package the project.
-TEST which specifies a command that tests the project,
-RUN which specifies a command that runs the project,
-TEST-SUFFIX which specifies test file suffix, and
-TEST-PREFIX which specifies test file prefix.
-SRC-DIR which specifies the path to the source relative to the project root.
-TEST-DIR which specifies the path to the tests relative to the project root.
-SRC-EXTENSION which specifies the file extension implementation files use,
-    when it differs from the one their tests use.
-TEST-EXTENSION which specifies the file extension test files use, when it
-    differs from the implementation's (Elixir tests are scripts: `foo.ex\\='
-    is tested by `foo_test.exs\\=').
-RELATED-FILES-FN which specifies a custom function to find the related
-files such as test/impl/other files as below:
-    CUSTOM-FUNCTION accepts FILE as relative path from the project root and
-    returns a plist containing :test, :impl or :other as key and the
-    relative path/paths or predicate as value.  PREDICATE accepts a
-    relative path as the input.
-TASKS an alist of named tasks of the form (TASK-NAME . COMMAND); see
-    `projectile-tasks' for the exact shape."
+This is the shape a registered project type takes; the arguments, and what
+each of them means, are documented on `projectile-register-project-type',
+which is the entry point users call and where the description belongs.
+Both take the same keywords, so keeping a second copy here only bought two
+descriptions that could disagree - and by the time this was written, they
+already did."
   ;; When PROJECT-FILE isn't given explicitly, derive it from the first
   ;; marker file - that's the project's primary manifest in every
   ;; file-based registration, so callers needn't repeat it.  Function
@@ -6764,6 +7134,7 @@ select a name of a command preset, or opt a manual command by selecting
       (projectile-completing-read
        "Use preset: "
        (append preset-names `(,projectile--cmake-no-preset))
+       :category nil
        :caller nil)
     projectile--cmake-no-preset))
 
@@ -6850,7 +7221,7 @@ a manual COMMAND-TYPE command is created with
 (defconst projectile--bun-lock-names '("bun.lock" "bun.lockb")
   "The lock file names Bun writes - the text one and the older binary one.")
 
-;;; Project type registration
+;;; The project types Projectile ships with
 ;;
 ;; Project type detection happens in a reverse order with respect to
 ;; project type registration (invocations of `projectile-register-project-type').
@@ -7634,6 +8005,176 @@ Results are cached in `projectile-project-vcs-cache' (cleared by
         (puthash project-root vcs projectile-project-vcs-cache)
         vcs))))
 
+
+;;; Git helpers
+;;
+;; Reading git for things other than the file listing: which files differ,
+;; which branch a checkout is on, where the repository's shared directory
+;; is.  These are consumed by the repository identity, the worktree lookup,
+;; the dashboard and `projectile-find-changed-file' alike, which is why they
+;; live next to the VCS detection rather than inside any one of them.
+
+(defun projectile--git (root &rest args)
+  "Run git with ARGS in ROOT and return its output, or nil when it fails.
+No shell is involved, and the call would go through TRAMP for a remote
+ROOT - which is why the callers make sure never to reach here with one.
+
+`--no-optional-locks' keeps a dashboard opened on project switch from
+taking the index lock and rewriting the index behind the user's back."
+  (let ((default-directory root))
+    (with-temp-buffer
+      (when (eql 0 (ignore-errors
+                     (apply #'process-file "git" nil '(t nil) nil
+                            "--no-optional-locks" args)))
+        (buffer-string)))))
+
+(defun projectile--git-toplevel (root)
+  "Return the toplevel of the git repository containing ROOT, or nil."
+  (when-let* ((top (projectile--git root "rev-parse" "--show-toplevel")))
+    (file-name-as-directory (file-truename (string-trim top)))))
+
+(defun projectile--git-relativize (paths root toplevel)
+  "Return PATHS, given relative to TOPLEVEL, relative to ROOT instead.
+Git reports porcelain and diff paths relative to the repository root
+regardless of where it was run, so a project sitting below that root
+needs them translated - and anything outside the project dropped."
+  (if (equal (file-truename root) toplevel)
+      paths
+    (delq nil
+          (mapcar (lambda (path)
+                    (let ((absolute (expand-file-name path toplevel))
+                          (root (file-truename root)))
+                      (when (string-prefix-p root absolute)
+                        (file-relative-name absolute root))))
+                  paths))))
+
+(defun projectile--git-status-changed-files (root)
+  "Return the paths git reports as changed in ROOT\\='s working tree.
+Covers staged, unstaged and untracked files, as repository-relative
+paths.  A rename occupies two NUL-separated fields - the new name and
+then the old one - so those are consumed in step rather than the old
+name being mistaken for another changed file."
+  (when-let* ((output (projectile--git root "status" "--porcelain" "-z"
+                                       "--untracked-files=all")))
+    (let ((records (split-string output "\0" t))
+          files)
+      (while records
+        (let ((record (pop records)))
+          ;; "XY PATH", with X and Y the index and worktree status codes.
+          (when (> (length record) 3)
+            (let ((status (substring record 0 2))
+                  (path (substring record 3)))
+              (push path files)
+              ;; A rename or copy carries the source path in the next field.
+              (when (string-match-p "[RC]" status)
+                (pop records))))))
+      (nreverse files))))
+
+(defun projectile-git-changed-files (root &optional base)
+  "Return the files changed in the project at ROOT, relative to it.
+
+Without BASE that is the working tree: everything staged, unstaged or
+untracked.  With BASE - a branch, tag or any other revision - it is
+everything that differs from it, plus the files not yet tracked at all,
+which is what \"show me what this branch changed\" usually means.
+
+Only git is supported; any other version control system returns nil."
+  (when (eq (projectile-project-vcs root) 'git)
+    (when-let* ((toplevel (projectile--git-toplevel root)))
+      (let ((paths
+             (if base
+                 (append
+                  (when-let* ((diff (projectile--git root "diff" "--name-only"
+                                                     "-z" base)))
+                    (split-string diff "\0" t))
+                  (when-let* ((new (projectile--git root "ls-files" "-z"
+                                                    "--others" "--exclude-standard")))
+                    (split-string new "\0" t)))
+               (projectile--git-status-changed-files root))))
+        (seq-uniq (projectile--git-relativize paths root toplevel))))))
+
+(defun projectile--git-ref-suggestions (root refs)
+  "Return the revisions among REFS that work in ROOT is usually compared to.
+Likeliest first: the branch the remote treats as its default, then
+`main' or `master', the branch the current one tracks, and the latest
+tag before the commit that is checked out.  The branch that is checked
+out is left out, like a tag on its tip: comparing against either is what
+the command does without being asked.
+
+Nothing is suggested for a remote ROOT, where every question put to git
+is a round trip made before the prompt can show."
+  (unless (file-remote-p root)
+    (let* ((ask (lambda (&rest args)
+                  (when-let* ((output (apply #'projectile--git root args))
+                              (line (string-trim output))
+                              ((not (string-empty-p line))))
+                    line)))
+           (current (funcall ask "symbolic-ref" "--quiet" "--short" "HEAD"))
+           (remote-head (funcall ask "symbolic-ref" "--quiet" "--short"
+                                 "refs/remotes/origin/HEAD"))
+           (trunk (and remote-head
+                       (string-remove-prefix "origin/" remote-head)))
+           (upstream (funcall ask "rev-parse" "--abbrev-ref"
+                              "--symbolic-full-name" "@{upstream}"))
+           (tag (funcall ask "describe" "--tags" "--abbrev=0" "HEAD^")))
+      (seq-filter (lambda (ref) (member ref refs))
+                  (delete-dups
+                   (remove current
+                           (delq nil (list trunk remote-head "main" "master"
+                                           upstream tag))))))))
+
+(defun projectile--read-git-ref (root)
+  "Read a git revision to compare against, completing over ROOT\\='s own.
+The candidates are its branches and its tags, the newest tag first.  The
+default, and what \\`M-n' goes on to, are the revisions returned by
+`projectile--git-ref-suggestions'."
+  (let* ((list-refs (lambda (&rest args)
+                      (when-let* ((output (apply #'projectile--git root
+                                                 "for-each-ref"
+                                                 "--format=%(refname:short)"
+                                                 args)))
+                        (split-string output "\n" t))))
+         (refs (append (funcall list-refs "refs/heads" "refs/remotes")
+                       (funcall list-refs "--sort=-creatordate" "refs/tags")))
+         (suggestions (projectile--git-ref-suggestions root refs)))
+    (completing-read (format-prompt "Compare against" (car suggestions))
+                     (projectile--in-given-order refs)
+                     nil nil nil nil suggestions)))
+
+;;;###autoload
+(defun projectile-find-changed-file (&optional arg)
+  "Jump to a file changed in the current project.
+
+That is everything git reports as staged, unstaged or untracked.  With a
+prefix ARG you are asked for a revision to compare against instead - a
+branch, say - and the candidates become everything that differs from it,
+which is the \"what did this branch touch\" list.
+
+Only git projects are supported."
+  (interactive "P")
+  (let* ((root (projectile-acquire-root))
+         (base (when arg (projectile--read-git-ref root))))
+    (unless (eq (projectile-project-vcs root) 'git)
+      (user-error "`projectile-find-changed-file' needs a git project"))
+    (let ((files (projectile-git-changed-files root base)))
+      (unless files
+        (user-error "No changed files in %s%s" root
+                    (if base (format " compared to %s" base) "")))
+      (find-file (expand-file-name
+                  (projectile-completing-read
+                   (if base (format "Changed vs %s: " base) "Changed file: ")
+                   files :caller 'projectile-find-changed-file)
+                  root))
+      (run-hooks 'projectile-find-file-hook))))
+
+
+;;; Implementation and test counterparts
+;;
+;; Finding the test that goes with a source file and back again.  A project
+;; type can describe the correspondence by prefix/suffix, by source and test
+;; directories, or with a `:related-files-fn' of its own; the fallbacks below
+;; are what runs when it describes nothing.
+
 (defun projectile--test-name-for-impl-name (impl-file-path)
   "Determine the name of the test file for IMPL-FILE-PATH.
 
@@ -8076,6 +8617,12 @@ The precedence for determining implementation files to return is:
   (when-let* ((candidates (projectile--find-matching-file test-file)))
     (projectile--choose-from-candidates candidates :caller 'projectile-read-file)))
 
+;;; Search prompt and file-spec helpers
+;;
+;; Odds and ends the search and grep commands need: the default file
+;; specification `projectile-grep' offers, the ignored-suffix globs, and the
+;; faces and reader behind the search prompt.
+
 (defun projectile-grep-default-files ()
   "Try to find a default pattern for `projectile-grep'.
 This is a subset of `grep-read-files', where either a matching entry from
@@ -8102,6 +8649,103 @@ This is a subset of `grep-read-files', where either a matching entry from
                (and ext (concat "*." ext)))))
       (or default-alias default-extension))))
 
+(defun projectile--file-extensions (files)
+  "Return the file name extensions that occur in FILES, commonest first."
+  (let ((counts (make-hash-table :test 'equal))
+        extensions)
+    (dolist (file files)
+      (when-let* ((extension (file-name-extension file))
+                  ((not (string-empty-p extension))))
+        (cl-incf (gethash extension counts 0))))
+    (maphash (lambda (extension count) (push (cons extension count) extensions))
+             counts)
+    (mapcar #'car (sort extensions
+                        (lambda (a b)
+                          (or (> (cdr a) (cdr b))
+                              (and (= (cdr a) (cdr b))
+                                   (string< (car a) (car b)))))))))
+
+(defun projectile--in-given-order (candidates)
+  "Return a completion table offering CANDIDATES in the order given.
+Completion UIs sort candidates their own way otherwise, which would
+undo an order that means something."
+  (lambda (string predicate action)
+    (if (eq action 'metadata)
+        '(metadata (display-sort-function . identity)
+                   (cycle-sort-function . identity))
+      (complete-with-action action candidates string predicate))))
+
+(defun projectile--directory-extensions (directory)
+  "Return the extensions among the project files under DIRECTORY, or nil.
+Commonest first.  Nil for a remote DIRECTORY: listing its files to dress
+up a prompt is not worth a wait over TRAMP."
+  (unless (file-remote-p directory)
+    (projectile--file-extensions (projectile-dir-files directory))))
+
+(defun projectile--lazily-in-given-order (candidates-function)
+  "Return a completion table over what CANDIDATES-FUNCTION returns.
+The function is called once, the first time the candidates are asked
+for, so a prompt answered without completing never pays for them.  The
+candidates are offered in the order returned."
+  (let ((candidates 'unknown))
+    (lambda (string predicate action)
+      (when (eq candidates 'unknown)
+        (setq candidates (funcall candidates-function)))
+      (funcall (projectile--in-given-order candidates)
+               string predicate action))))
+
+(defun projectile--completing-read-free-text (prompt table &optional history default)
+  "Read free text with PROMPT, completing over TABLE where that helps.
+The completion maps make \\`SPC' and \\`?' complete, which is no good in a
+prompt that takes several patterns separated by spaces, or a glob.
+HISTORY and DEFAULT are as for `completing-read'."
+  (minibuffer-with-setup-hook
+      (lambda ()
+        (local-set-key (kbd "SPC") #'self-insert-command)
+        (local-set-key (kbd "?") #'self-insert-command))
+    (completing-read prompt table nil nil nil history default)))
+
+(defun projectile--read-grep-files (directory)
+  "Read the file name patterns to grep in, completing over DIRECTORY's own.
+The candidates are a glob for each extension that occurs among the
+project files under DIRECTORY, commonest first, and the default is
+`projectile-grep-default-files'.  Anything else can be typed too, several
+patterns separated by spaces included."
+  (let ((default (projectile-grep-default-files)))
+    (projectile--completing-read-free-text
+     (projectile-prepend-project-name (format-prompt "Grep in" default))
+     (projectile--lazily-in-given-order
+      (lambda ()
+        (mapcar (lambda (extension) (concat "*." extension))
+                (projectile--directory-extensions directory))))
+     'grep-files-history default)))
+
+(defun projectile--read-file-extension-glob (directory)
+  "Read a file extension to narrow a replacement in DIRECTORY, as a glob.
+The candidates are the extensions that occur among the project files
+under DIRECTORY, commonest first.  Returns nil for empty input, which
+stands for every file.
+
+The search tools match the result against whole file names, so an
+extension has to become a glob: \".el\" becomes \"*.el\", and so does
+\"el\" when it is one of the project's extensions.  Anything else - a
+glob, a file name such as \"Makefile\" - is returned as typed."
+  (let* ((extensions 'unknown)
+         (known (lambda ()
+                  (when (eq extensions 'unknown)
+                    (setq extensions (projectile--directory-extensions directory)))
+                  extensions))
+         (input (string-trim
+                 (projectile--completing-read-free-text
+                  (projectile-prepend-project-name
+                   "With file extension (empty means all files): ")
+                  (projectile--lazily-in-given-order known)))))
+    (cond ((string-empty-p input) nil)
+          ((string-match-p "[*?[]" input) input)
+          ((string-prefix-p "." input) (concat "*" input))
+          ((member input (funcall known)) (concat "*." input))
+          (t input))))
+
 (defun projectile--globally-ignored-file-suffixes-glob ()
   "Return ignored file suffixes as a list of glob patterns."
   (mapcar (lambda (pat) (concat "*" pat)) projectile-globally-ignored-file-suffixes))
@@ -8127,20 +8771,235 @@ prompt makes clear which tool will run."
   (format "[%s]" (propertize (format "%s" tool)
                              'face 'projectile-search-prompt-tool)))
 
-(defun projectile--read-search-string-with-default (prompt-label)
+(defvar projectile-search-history nil
+  "History of the terms read by Projectile's search prompts.")
+
+(defcustom projectile-search-complete-identifiers t
+  "Whether \\`TAB' in a search prompt completes the project's identifiers.
+
+When non-nil, the prompts that read something to search for complete the
+word before point against the identifiers that occur in the project,
+most frequent first.  The candidates come from a `rg' (or, failing that,
+a `git grep') run for that prefix, so nothing is indexed up front and
+there is a short pause on a large project.
+
+The prompt stays free text either way: completion only happens when you
+ask for it, and whatever you type is what gets searched for."
+  :group 'projectile
+  :type 'boolean
+  :package-version '(projectile . "3.5.0"))
+
+(defconst projectile--identifier-min-prefix 2
+  "How many characters an identifier prefix needs before it is looked up.
+Shorter prefixes match a large part of any project.")
+
+(defvar projectile--search-term-map
+  (let ((map (make-sparse-keymap)))
+    (set-keymap-parent map minibuffer-local-map)
+    (define-key map (kbd "TAB") #'completion-at-point)
+    map)
+  "Keymap of the prompts that read a search term and complete identifiers.
+`minibuffer-local-map' with \\`TAB' completing, as the prompt is free text
+and has no completion of its own.")
+
+(defun projectile--identifier-command (prefix roots hyphens)
+  "Return the command listing the identifiers under ROOTS that start with PREFIX.
+
+The command prints one occurrence per line, each possibly preceded by the
+character in front of it: the pattern has to say where an identifier
+starts itself, as a word boundary would also match after the `-' inside
+one.  HYPHENS non-nil lets an identifier contain `-'.
+
+Returns nil when PREFIX is not made of identifier characters alone, when
+neither `rg' nor a usable `git' is around, or when ROOTS are remote:
+spawning a process per completion over TRAMP is not worth the wait."
+  (when (and (string-match-p "\\`[[:alnum:]_-]+\\'" prefix)
+             (not (seq-some #'file-remote-p roots)))
+    (cond
+     ((executable-find "rg")
+      (append (list "rg"
+                    ;; the output is parsed, so the user's configuration
+                    ;; must not get to reshape it
+                    "--no-config"
+                    "--only-matching" "--no-line-number" "--no-filename"
+                    "--no-messages" "--color" "never" "--case-sensitive"
+                    ;; dotfiles are project files like any other
+                    "--hidden" "--glob" "!.git/"
+                    "--regexp"
+                    (if hyphens
+                        (concat "(^|[^\\w-])" prefix "[\\w-]*")
+                      (concat "(^|\\W)" prefix "\\w*"))
+                    "--")
+              roots))
+     ((and (executable-find "git")
+           (not (cdr roots))
+           (eq (projectile-project-vcs (car roots)) 'git))
+      (list "git" "--no-pager" "grep" "--only-matching" "-h" "-I"
+            "--no-color" "--extended-regexp" "-e"
+            (if hyphens
+                (concat "(^|[^[:alnum:]_-])" prefix "[[:alnum:]_-]*")
+              (concat "(^|[^[:alnum:]_])" prefix "[[:alnum:]_]*")))))))
+
+(defun projectile--identifiers (prefix roots hyphens)
+  "Return the identifiers under ROOTS that start with PREFIX, commonest first.
+ROOTS is a list of project roots and HYPHENS is as for
+`projectile--identifier-command'.  PREFIX is matched case-sensitively, the
+way identifiers are."
+  (when-let* (((>= (length prefix) projectile--identifier-min-prefix))
+              (command (projectile--identifier-command prefix roots hyphens)))
+    (let ((default-directory (car roots))
+          (counts (make-hash-table :test 'equal)))
+      (with-temp-buffer
+        ;; the exit status is of no interest: 1 is "nothing matched", and
+        ;; anything worse leaves nothing to complete, which is fine too
+        (ignore-errors
+          (apply #'call-process (car command) nil '(t nil) nil (cdr command)))
+        (goto-char (point-min))
+        (while (not (eobp))
+          (let ((match (buffer-substring-no-properties
+                        (point) (line-end-position))))
+            ;; drop the character in front of the identifier, and the `-'
+            ;; of an operator that happened to follow it
+            (unless (string-prefix-p prefix match)
+              (setq match (substring match (min 1 (length match)))))
+            (setq match (string-trim-right match "-+"))
+            (when (string-prefix-p prefix match)
+              (cl-incf (gethash match counts 0))))
+          (forward-line 1)))
+      (let (identifiers)
+        (maphash (lambda (identifier count) (push (cons identifier count) identifiers))
+                 counts)
+        (mapcar #'car (sort identifiers
+                            (lambda (a b)
+                              (or (> (cdr a) (cdr b))
+                                  (and (= (cdr a) (cdr b))
+                                       (string< (car a) (car b)))))))))))
+
+(defun projectile--identifier-capf (roots hyphens)
+  "Return a `completion-at-point' function for identifiers under ROOTS.
+
+It completes the word before point against the identifiers that start
+with it, offered commonest first.  The lookup is for that word, whatever
+string a completion style then asks the table about, so the styles filter
+one list instead of each starting a search of their own; the lists are
+remembered for as long as the function is in use.
+
+HYPHENS non-nil lets identifiers contain `-'.  A word typed with one in it
+is looked up that way regardless."
+  (let ((cache (make-hash-table :test 'equal)))
+    (lambda ()
+      (let* ((end (point))
+             (beg (save-excursion
+                    (skip-chars-backward "[:alnum:]_-" (minibuffer-prompt-end))
+                    (point)))
+             (hyphens (or hyphens
+                          (and (save-excursion
+                                 (goto-char beg)
+                                 (search-forward "-" end t))
+                               t)))
+             (word (buffer-substring-no-properties beg end))
+             (key (cons word hyphens)))
+        (when (>= (length word) projectile--identifier-min-prefix)
+          (list beg end
+                (let ((table (completion-table-dynamic
+                              (lambda (_string)
+                                (let ((known (gethash key cache 'unknown)))
+                                  (if (eq known 'unknown)
+                                      (puthash key
+                                               (projectile--identifiers
+                                                word roots hyphens)
+                                               cache)
+                                    known))))))
+                  (lambda (string predicate action)
+                    (if (eq action 'metadata)
+                        '(metadata (category . projectile-identifier)
+                                   (display-sort-function . identity)
+                                   (cycle-sort-function . identity))
+                      (complete-with-action action table string predicate))))))))))
+
+(defun projectile--search-term-default ()
+  "Return the region or the symbol at point, or nil when there is neither.
+This is what a search prompt searches for when nothing is typed."
+  (let ((default (projectile-symbol-or-selection-at-point)))
+    (unless (or (null default) (string-blank-p default))
+      default)))
+
+(defun projectile--search-term-suggestions ()
+  "Return what the current buffer suggests searching for, likeliest first.
+That is the region or the symbol at point, the name of the function
+around point, the base name of the visited file and the last thing
+searched for with Isearch.  These are what \\`M-n' offers in a search
+prompt."
+  (delete-dups
+   (seq-remove
+    (lambda (suggestion) (or (null suggestion) (string-blank-p suggestion)))
+    (list (projectile-symbol-or-selection-at-point)
+          (ignore-errors (add-log-current-defun))
+          (and buffer-file-name (file-name-base buffer-file-name))
+          (and (car search-ring)
+               (substring-no-properties (car search-ring)))))))
+
+(defun projectile--read-search-term (prompt &optional roots initial)
+  "Read something to search for with PROMPT and return it.
+
+The prompt is free text.  \\`M-n' goes through what the current buffer
+suggests (see `projectile--search-term-suggestions') and \\`M-p' through
+`projectile-search-history'.  Empty input stands for the region or the
+symbol at point.  With
+`projectile-search-complete-identifiers', \\`TAB' completes the word
+before point against the identifiers of the projects at ROOTS, which
+defaults to the current project.
+
+INITIAL, when non-nil, is text the prompt starts out with.  The prompt is
+then taken at its word: clearing it and pressing \\`RET' returns the empty
+string and not the symbol that was just cleared away."
+  (let* ((suggestions (remove initial (projectile--search-term-suggestions)))
+         (roots (mapcar #'expand-file-name
+                        (or roots (ensure-list (projectile-project-root)))))
+         (complete (and projectile-search-complete-identifiers roots))
+         ;; `-' is an operator only where a programming mode says so.  A
+         ;; README or a Dired buffer says nothing about the language of the
+         ;; project, and leaving hyphens out there would cut every Lisp or
+         ;; CSS identifier short.
+         (hyphens (not (and (derived-mode-p 'prog-mode)
+                            (not (memq (char-syntax ?-) '(?w ?_))))))
+         (term (minibuffer-with-setup-hook
+                   (lambda ()
+                     (when complete
+                       (add-hook 'completion-at-point-functions
+                                 (projectile--identifier-capf roots hyphens)
+                                 nil t)))
+                 (read-from-minibuffer
+                  prompt initial
+                  ;; without completion `TAB' keeps inserting a tab
+                  (if complete projectile--search-term-map minibuffer-local-map)
+                  nil 'projectile-search-history suggestions))))
+    (if (and (string-empty-p term) (not initial))
+        (or (projectile--search-term-default) "")
+      term)))
+
+(defun projectile--read-search-string-with-default (prompt-label &optional roots)
   "Read a search string, defaulting to the symbol or region at point.
 PROMPT-LABEL is the action shown in the prompt (already carrying any
 faced tool tag its caller wants).  The default value, when there is one,
-is appended and faced as `(default VALUE)'."
+is appended and faced as `(default VALUE)'.  ROOTS is the projects being
+searched, when that is not just the current one.  See
+`projectile--read-search-term' for what the prompt offers."
   (let* ((prompt-label (projectile-prepend-project-name prompt-label))
-         (default-value (projectile-symbol-or-selection-at-point))
-         (default-label (if (or (not default-value)
-                                (string= default-value ""))
-                            ""
-                          (format " (default: %s)"
-                                  (propertize default-value
-                                              'face 'projectile-search-prompt-default)))))
-    (read-string (format "%s%s: " prompt-label default-label) nil nil default-value)))
+         (default-value (projectile--search-term-default))
+         (default-label (if default-value
+                            (format " (default: %s)"
+                                    (propertize default-value
+                                                'face 'projectile-search-prompt-default))
+                          "")))
+    (projectile--read-search-term
+     (format "%s%s: " prompt-label default-label) roots)))
+
+;;; Grep command construction
+;;
+;; Turning Projectile's ignore rules into the arguments `rgrep' and friends
+;; expect, which is fiddly enough to be worth keeping in one place.
+
 
 (defvar projectile-grep-find-ignored-paths)
 (defvar projectile-grep-find-unignored-paths)
@@ -8245,7 +9104,6 @@ which it shares its arglist."
     (and grep-find-ignored-directories
          (concat "-type d "
                  (shell-quote-argument "(")
-                 ;; we should use shell-quote-argument here
                  " -path "
                  (mapconcat
                   #'identity
@@ -8267,7 +9125,6 @@ which it shares its arglist."
     (and grep-find-ignored-files
          (concat (shell-quote-argument "!") " -type d "
                  (shell-quote-argument "(")
-                 ;; we should use shell-quote-argument here
                  " -name "
                  (mapconcat
                   #'(lambda (ignore)
@@ -8396,12 +9253,27 @@ left matches at any depth, which is as close as `ag' gets."
                      (t body))))
            (projectile--ignore-patterns))))
 
+(defvar projectile--deprecations-warned nil
+  "The deprecated features this session has already been warned about.")
+
+(defun projectile--warn-deprecated (feature message)
+  "Warn that FEATURE is deprecated, with MESSAGE, once per session."
+  (unless (memq feature projectile--deprecations-warned)
+    (push feature projectile--deprecations-warned)
+    (display-warning 'projectile message :warning)))
+
 (defun projectile--ag (search-term &optional regexp)
   "Run an `ag' search for SEARCH-TERM in the project.
 When REGEXP is non-nil, SEARCH-TERM is treated as a regular expression.
-Requires the `ag' Emacs package."
+Requires the `ag' Emacs package.
+
+Deprecated: neither The Silver Searcher nor the `ag' package is
+maintained any longer, and this backend goes away in Projectile 4.0."
   (unless (require 'ag nil 'noerror)
     (user-error "Package `ag' is not available"))
+  (projectile--warn-deprecated
+   'ag
+   "The ag search backend is deprecated and will be removed in Projectile 4.0: The Silver Searcher and the `ag' package are no longer maintained.  Use `projectile-ripgrep' or `projectile-search-review' instead.")
   (let ((ag-command (if regexp 'ag-regexp 'ag))
         (ag-ignore-list (delq nil
                               (seq-uniq
@@ -8417,7 +9289,7 @@ Requires the `ag' Emacs package."
         (current-prefix-arg nil))
     (funcall ag-command search-term (projectile-acquire-root))))
 
-(defun projectile--ripgrep-ignore-globs ()
+(defun projectile--ripgrep-ignore-globs (&optional quote)
   "Return ripgrep `--glob' exclusions for the project's ignore patterns.
 
 The patterns come from `projectile--ignore-patterns' and are passed to
@@ -8426,30 +9298,51 @@ ripgrep as they are - ripgrep's globs follow gitignore rules too.
 Uses the `--glob=!PATTERN' form rather than `--glob \\='!PATTERN\\='', whose
 surrounding single quotes are only stripped by POSIX shells - on Windows
 `cmd' they become part of the pattern and the exclusion silently fails
-\(see #1946)."
-  (mapcar (lambda (val) (concat "--glob=!" val))
+\(see #1946).
+
+With QUOTE, quote each argument for the shell.  The `ripgrep' package
+joins these into a command line and hands it to `shell-file-name', so a
+pattern carrying a glob character arrives unprotected: zsh treats an
+unmatched glob as an error rather than passing it through, and aborts
+the whole search on `--glob=!*.egg-info/' (see #2176).  The `rg' package
+quotes the flags it is given itself, so its caller has to leave them
+alone."
+  (mapcar (lambda (val)
+            (let ((arg (concat "--glob=!" val)))
+              (if quote (shell-quote-argument arg) arg)))
           (projectile--ignore-patterns)))
 
 (defun projectile--ripgrep (search-term &optional regexp)
   "Run a ripgrep (rg) search for SEARCH-TERM in the project.
 When REGEXP is non-nil, SEARCH-TERM is treated as a regular expression.
-Requires the `ripgrep' or `rg' Emacs package."
-  (let ((args (projectile--ripgrep-ignore-globs)))
-    ;; we rely on the external packages ripgrep and rg for the actual search
-    (cond ((require 'ripgrep nil 'noerror)
+Requires the `rg' Emacs package, or failing that the `ripgrep' one.
+`rg' comes first when both are installed: it is the maintained one of
+the two, `ripgrep' having been archived by its author.  Support for
+`ripgrep' is deprecated and goes away in Projectile 4.0."
+  ;; we rely on the external packages rg and ripgrep for the actual search
+  (cond ((require 'rg nil 'noerror)
+         (rg-run search-term
+                 "*"                       ;; all files
+                 (projectile-acquire-root)
+                 (not regexp)              ;; literal search?
+                 nil                       ;; no need to confirm
+                 ;; `rg' quotes these itself
+                 (projectile--ripgrep-ignore-globs)))
+        ((require 'ripgrep nil 'noerror)
+         (projectile--warn-deprecated
+          'ripgrep
+          "Support for the `ripgrep' package is deprecated and will be removed in Projectile 4.0: the package has been archived.  Install the `rg' package and `projectile-ripgrep' will use that instead.")
+         ;; `ripgrep' runs its command line through the shell, so quote
+         (let ((args (projectile--ripgrep-ignore-globs t)))
            (ripgrep-regexp search-term
                            (projectile-acquire-root)
-                           (if regexp
-                               args
-                             (cons "--fixed-strings --hidden" args))))
-          ((require 'rg nil 'noerror)
-           (rg-run search-term
-                   "*"                       ;; all files
-                   (projectile-acquire-root)
-                   (not regexp)              ;; literal search?
-                   nil                       ;; no need to confirm
-                   args))
-          (t (user-error "Packages `ripgrep' and `rg' are not available")))))
+                           ;; hidden files are searched either way, as
+                           ;; the `rg' package and grep do (see #1708)
+                           (cons (if regexp
+                                     "--hidden"
+                                   "--fixed-strings --hidden")
+                                 args))))
+        (t (user-error "Packages `rg' and `ripgrep' are not available"))))
 
 ;;;; Search backends registry
 
@@ -8475,9 +9368,10 @@ Use this to plug in your own search tool, e.g.:
   (apply #'projectile-register-backend 'projectile-search-backends name plist))
 
 ;; Built-ins.  Registered so the `auto' preference favours ripgrep, then grep
-;; (which is always available); ag is only used when explicitly selected.
+;; (which is always available); ag is only used when explicitly selected,
+;; and is deprecated.
 (projectile-register-search-backend 'ag
-  :description "the Silver Searcher (ag)"
+  :description "the Silver Searcher (ag, deprecated)"
   :available (lambda () (require 'ag nil 'noerror))
   :search #'projectile--ag)
 (projectile-register-search-backend 'grep
@@ -8485,8 +9379,8 @@ Use this to plug in your own search tool, e.g.:
   :search (lambda (term _regexp) (projectile--grep term)))
 (projectile-register-search-backend 'ripgrep
   :description "ripgrep (rg)"
-  :available (lambda () (or (require 'ripgrep nil 'noerror)
-                            (require 'rg nil 'noerror)))
+  :available (lambda () (or (require 'rg nil 'noerror)
+                            (require 'ripgrep nil 'noerror)))
   :search #'projectile--ripgrep)
 
 ;;;###autoload
@@ -8530,8 +9424,8 @@ With REGEXP given, don't query the user for a regexp."
                                     (projectile--search-tool-tag "grep")))))
         (files (and arg (or (and (equal current-prefix-arg '-)
                                  (projectile-grep-default-files))
-                            (read-string (projectile-prepend-project-name "Grep in: ")
-                                         (projectile-grep-default-files))))))
+                            (projectile--read-grep-files
+                             (projectile-acquire-root))))))
     (projectile--grep search-regexp files)))
 
 ;;;###autoload
@@ -8540,7 +9434,10 @@ With REGEXP given, don't query the user for a regexp."
 This is `projectile-search' with the ag backend.
 
 With an optional prefix argument ARG SEARCH-TERM is interpreted as a
-regular expression."
+regular expression.
+
+This command is obsolete: The Silver Searcher is no longer maintained.
+Use `projectile-ripgrep' or `projectile-search-review' instead."
   (interactive
    (list (projectile--read-search-string-with-default
           (format "Search %s%s for"
@@ -8550,6 +9447,8 @@ regular expression."
   (let ((projectile-search-backend 'ag))
     (projectile-search search-term arg)))
 
+(make-obsolete 'projectile-ag 'projectile-ripgrep "3.5.0")
+
 ;;;###autoload
 (defun projectile-ripgrep (search-term &optional arg)
   "Run a ripgrep (rg) search with SEARCH-TERM in the project.
@@ -8558,8 +9457,9 @@ This is `projectile-search' with the ripgrep backend.
 With an optional prefix argument ARG SEARCH-TERM is interpreted as a
 regular expression.
 
-This command depends on the Emacs packages ripgrep or rg being
-installed to work."
+This command depends on the Emacs package rg being installed to work.
+The ripgrep package is still accepted in its place, but support for it
+is deprecated."
   (interactive
    (list (projectile--read-search-string-with-default
           (format "Search %s%s for"
@@ -8602,9 +9502,8 @@ Projectile project too when `projectile-mode' is enabled."
   (require 'xref)
   (let* ((project-root (projectile-acquire-root))
          (symbol (or symbol
-                     (read-string
-                      (projectile-prepend-project-name "Find references to: ")
-                      (projectile-symbol-or-selection-at-point))))
+                     (projectile--read-search-string-with-default
+                      "Find references to")))
          ;; `xref-matches-in-directory' reads its IGNORES in project.el's
          ;; format, not gitignore's.
          (ignores (mapcar #'projectile--project-el-ignore-glob
@@ -8632,17 +9531,28 @@ Projectile project too when `projectile-mode' is enabled."
   (projectile-with-default-dir (projectile-acquire-root)
     (call-interactively #'execute-extended-command)))
 
+(defun projectile--shell-command-suggestions ()
+  "Return the commands of the current project's tasks, or nil outside one.
+They are what \\`M-n' goes through at the prompts for a shell command to
+run in the project's root (see `projectile--command-suggestions')."
+  (when-let* ((root (projectile-project-root)))
+    (projectile--command-suggestions nil nil root)))
+
 ;;;###autoload
 (defun projectile-run-shell-command-in-root (command &optional output-buffer error-buffer)
   "Invoke `shell-command' in the project's root."
-  (interactive (list (read-shell-command "Shell command: ")))
+  (interactive (list (read-shell-command
+                      "Shell command: " nil nil
+                      (projectile--shell-command-suggestions))))
   (projectile-with-default-dir (projectile-acquire-root)
     (shell-command command output-buffer error-buffer)))
 
 ;;;###autoload
 (defun projectile-run-async-shell-command-in-root (command &optional output-buffer error-buffer)
   "Invoke `async-shell-command' in the project's root."
-  (interactive (list (read-shell-command "Async shell command: ")))
+  (interactive (list (read-shell-command
+                      "Async shell command: " nil nil
+                      (projectile--shell-command-suggestions))))
   (projectile-with-default-dir (projectile-acquire-root)
     (async-shell-command command output-buffer error-buffer)))
 
@@ -8662,40 +9572,59 @@ Projectile project too when `projectile-mode' is enabled."
 
 ;;;; Engines for the built-in shells (always available)
 
-(defun projectile--run-shell (new-process &optional _other-window)
+(defmacro projectile--displaying-in-other-window (other-window &rest body)
+  "Run BODY, popping whatever buffer it displays elsewhere when OTHER-WINDOW.
+
+The built-in shells (`shell', `eshell', `ielm') display their buffer
+themselves and have no `-other-window' flavour to call, the way `vterm'
+and `eat' do.  They all go through `display-buffer' though, and
+`display-buffer-overriding-action' outranks the action they pass, so
+binding it around the call is what redirects them."
+  (declare (indent 1) (debug t))
+  `(let ((display-buffer-overriding-action
+          (when ,other-window
+            '((display-buffer-pop-up-window) (inhibit-same-window . t)))))
+     ,@body))
+
+(defun projectile--run-shell (new-process &optional other-window)
   "Invoke `shell' in the project's root.
 NEW-PROCESS forces creation of a new process instead of reusing an
-existing buffer."
+existing buffer.  OTHER-WINDOW displays it in another window."
   (let ((project (projectile-acquire-root)))
     (projectile-with-default-dir project
-      (shell (projectile-generate-process-name "shell" new-process project)))))
+      (projectile--displaying-in-other-window other-window
+        (shell (projectile-generate-process-name "shell" new-process project))))))
 
-(defun projectile--run-eshell (new-process &optional _other-window)
+(defun projectile--run-eshell (new-process &optional other-window)
   "Invoke `eshell' in the project's root.
 NEW-PROCESS forces creation of a new process instead of reusing an
-existing buffer."
+existing buffer.  OTHER-WINDOW displays it in another window."
   (let ((project (projectile-acquire-root)))
     (projectile-with-default-dir project
       (let ((eshell-buffer-name (projectile-generate-process-name "eshell" new-process project)))
-        (eshell)))))
+        (projectile--displaying-in-other-window other-window
+          (eshell))))))
 
-(defun projectile--run-ielm (new-process &optional _other-window)
+(defun projectile--run-ielm (new-process &optional other-window)
   "Invoke `ielm' in the project's root.
 NEW-PROCESS forces creation of a new process instead of reusing an
-existing buffer."
+existing buffer.  OTHER-WINDOW displays it in another window."
   (let* ((project (projectile-acquire-root))
          (ielm-buffer-name (projectile-generate-process-name "ielm" new-process project)))
     (if (get-buffer ielm-buffer-name)
-        (switch-to-buffer ielm-buffer-name)
+        (if other-window
+            (switch-to-buffer-other-window ielm-buffer-name)
+          (switch-to-buffer ielm-buffer-name))
       (projectile-with-default-dir project
-        (ielm))
+        (projectile--displaying-in-other-window other-window
+          (ielm)))
       ;; ielm's buffer name is hardcoded, so we have to rename it after creation
       (rename-buffer ielm-buffer-name))))
 
-(defun projectile--run-term (new-process &optional _other-window)
+(defun projectile--run-term (new-process &optional other-window)
   "Invoke `term' in the project's root.
 NEW-PROCESS forces creation of a new process instead of reusing an
-existing buffer."
+existing buffer.  OTHER-WINDOW displays it in another window."
   (let* ((project (projectile-acquire-root))
          (buffer-name (projectile-generate-process-name "term" new-process project))
          (default-program (or explicit-shell-file-name
@@ -8709,7 +9638,9 @@ existing buffer."
           (set-buffer (term-ansi-make-term buffer-name program))
           (term-mode)
           (term-char-mode))))
-    (switch-to-buffer buffer-name)))
+    (if other-window
+        (switch-to-buffer-other-window buffer-name)
+      (switch-to-buffer buffer-name))))
 
 ;;;; Engines for the package-backed terminals
 
@@ -8839,12 +9770,27 @@ one."
   (interactive "P")
   (projectile--run projectile-shell-backend arg nil))
 
+;;;###autoload (autoload 'projectile-run-other-window "projectile" nil t)
+(projectile--define-display-variants projectile-run (&optional arg)
+  "Run a shell, REPL or terminal in the project root, in another %s.
+The backend is chosen the same way `projectile-run' chooses it.  With a
+prefix ARG, start a fresh process instead of reusing an existing one."
+  :places (window)
+  (projectile--run projectile-shell-backend arg t))
+
 ;;;###autoload
 (defun projectile-run-shell (&optional arg)
   "Invoke `shell' in the project's root (the shell `projectile-run' backend).
 Use a prefix argument ARG to indicate creation of a new process instead."
   (interactive "P")
   (projectile--run 'shell arg nil))
+
+;;;###autoload (autoload 'projectile-run-shell-other-window "projectile" nil t)
+(projectile--define-display-variants projectile-run-shell (&optional arg)
+  "Invoke `shell' in the project's root, displayed in another %s.
+Use a prefix argument ARG to indicate creation of a new process instead."
+  :places (window)
+  (projectile--run 'shell arg t))
 
 ;;;###autoload
 (defun projectile-run-eshell (&optional arg)
@@ -8853,6 +9799,13 @@ Use a prefix argument ARG to indicate creation of a new process instead."
   (interactive "P")
   (projectile--run 'eshell arg nil))
 
+;;;###autoload (autoload 'projectile-run-eshell-other-window "projectile" nil t)
+(projectile--define-display-variants projectile-run-eshell (&optional arg)
+  "Invoke `eshell' in the project's root, displayed in another %s.
+Use a prefix argument ARG to indicate creation of a new process instead."
+  :places (window)
+  (projectile--run 'eshell arg t))
+
 ;;;###autoload
 (defun projectile-run-ielm (&optional arg)
   "Invoke `ielm' in the project's root (the ielm `projectile-run' backend).
@@ -8860,12 +9813,26 @@ Use a prefix argument ARG to indicate creation of a new process instead."
   (interactive "P")
   (projectile--run 'ielm arg nil))
 
+;;;###autoload (autoload 'projectile-run-ielm-other-window "projectile" nil t)
+(projectile--define-display-variants projectile-run-ielm (&optional arg)
+  "Invoke `ielm' in the project's root, displayed in another %s.
+Use a prefix argument ARG to indicate creation of a new process instead."
+  :places (window)
+  (projectile--run 'ielm arg t))
+
 ;;;###autoload
 (defun projectile-run-term (&optional arg)
   "Invoke `term' in the project's root (the term `projectile-run' backend).
 Use a prefix argument ARG to indicate creation of a new process instead."
   (interactive "P")
   (projectile--run 'term arg nil))
+
+;;;###autoload (autoload 'projectile-run-term-other-window "projectile" nil t)
+(projectile--define-display-variants projectile-run-term (&optional arg)
+  "Invoke `term' in the project's root, displayed in another %s.
+Use a prefix argument ARG to indicate creation of a new process instead."
+  :places (window)
+  (projectile--run 'term arg t))
 
 ;;;###autoload
 (defun projectile-run-vterm (&optional arg)
@@ -8939,8 +9906,6 @@ Returns a list of expanded filenames."
 ;; `projectile--construct-files-with-string-command'.
 (defvar projectile-files-with-string-commands
   '((rg . "rg -liF --no-heading --color never ")
-    (ag . "ag --literal --ignore-case --nocolor --noheading -l ")
-    (ack . "ack --literal --ignore-case --nocolor -l ")
     (git . "git grep -HlIiF ")
     ;; -r: recursive
     ;; -H: show filename for each match
@@ -8953,36 +9918,32 @@ Returns a list of expanded filenames."
 ;; One descriptor per search tool, capturing how the (optional) file
 ;; extension filter is expressed.  Combined with the tool's base command
 ;; from `projectile-files-with-string-commands', this drives
-;; `projectile--construct-files-with-string-command' so the five
+;; `projectile--construct-files-with-string-command' so the three
 ;; per-tool constructors need not repeat the same skeleton.  Keys:
 ;;
 ;;   :kind        how the filter attaches to the base command --
 ;;                `prefix' inserts it between the base and the search term
-;;                (rg, ag); `suffix' appends it after the whole command
-;;                (git, grep); `pipe' feeds a separate file listing into
-;;                the base command (ack).
-;;   :ext-regexp  when non-nil, the extension glob is turned into an
-;;                anchored regexp via `projectile--search-glob-to-regexp'
-;;                (ag, ack) rather than passed through verbatim.
+;;                (rg); `suffix' appends it after the whole command
+;;                (git, grep).
 ;;   :ext-open    text emitted just before the extension.
 ;;   :ext-close   text emitted just after the extension.
 ;;   :term-format when non-nil, the base command is a format string whose
 ;;                %s is the search term (grep) rather than a prefix the
 ;;                term is concatenated onto.
+;;   :term-guard  text emitted just before the search term so that one
+;;                starting with a dash is read as the pattern and not as
+;;                an option: `--verbose' is a perfectly good thing to
+;;                search for.
 (defvar projectile--search-tool-descriptors
-  '((rg   . (:kind prefix :ext-open "-g '" :ext-close "' "))
-    (ag   . (:kind prefix :ext-regexp t :ext-open "-G " :ext-close "$ "))
-    (ack  . (:kind pipe :ext-regexp t))
-    (git  . (:kind suffix :ext-open "  -- '" :ext-close "'"))
-    (grep . (:kind suffix :term-format t :ext-open " --include '" :ext-close "'"))))
+  '((rg   . (:kind prefix :term-guard "-e " :ext-open "-g " :ext-close " "))
+    (git  . (:kind suffix :term-guard "-e " :ext-open "  -- "))
+    (grep . (:kind suffix :term-guard "-e " :term-format t :ext-open " --include "))))
 
-(defun projectile--search-glob-to-regexp (file-ext)
-  "Turn extension glob FILE-EXT into the regexp body used by ag/ack.
-Dots are escaped and \"*\" wildcards dropped, e.g. \"*.el\" becomes
-\"\\.el\"; the caller anchors it with a trailing \"$\"."
-  (replace-regexp-in-string
-   "\\*" ""
-   (replace-regexp-in-string "\\." "\\\\." file-ext)))
+(defun projectile--search-ext-argument (file-ext)
+  "Return the extension glob FILE-EXT as one shell-quoted argument.
+The search commands are handed to a shell, so an extension holding a
+glob character, a quote or a space has to arrive as a single argument."
+  (shell-quote-argument file-ext))
 
 (defun projectile--construct-files-with-string-command (tool search-term &optional file-ext)
   "Build TOOL's files-with-string command for SEARCH-TERM.
@@ -8992,32 +9953,26 @@ and, when FILE-EXT is a string, the extension filter described by
   (let* ((base (alist-get tool projectile-files-with-string-commands))
          (desc (alist-get tool projectile--search-tool-descriptors))
          (term-format (plist-get desc :term-format))
+         (guard (plist-get desc :term-guard))
+         ;; a base command someone has already given the guard keeps its one
+         (search-term (if (and guard (string-suffix-p guard base))
+                          search-term
+                        (concat guard search-term)))
          ;; the plain, no-extension command, shared by every :kind
          (core (if term-format (format base search-term)
                  (concat base search-term))))
     (if (not (stringp file-ext))
         core
-      (let ((ext (if (plist-get desc :ext-regexp)
-                     (projectile--search-glob-to-regexp file-ext)
-                   file-ext))
+      (let ((ext (projectile--search-ext-argument file-ext))
             (open (plist-get desc :ext-open))
             (close (plist-get desc :ext-close)))
         (pcase (plist-get desc :kind)
           ('prefix (concat base open ext close search-term))
-          ('suffix (concat core open ext close))
-          ('pipe (concat "ack -g '" ext "$' | " base "-x " search-term)))))))
+          ('suffix (concat core open ext close)))))))
 
 (defun projectile--rg-construct-command (search-term &optional file-ext)
   "Construct Rg option to search files by the extension FILE-EXT."
   (projectile--construct-files-with-string-command 'rg search-term file-ext))
-
-(defun projectile--ag-construct-command (search-term &optional file-ext)
-  "Construct Ag option to search files by the extension FILE-EXT."
-  (projectile--construct-files-with-string-command 'ag search-term file-ext))
-
-(defun projectile--ack-construct-command (search-term &optional file-ext)
-  "Construct Ack option to search files by the extension FILE-EXT."
-  (projectile--construct-files-with-string-command 'ack search-term file-ext))
 
 (defun projectile--git-grep-construct-command (search-term &optional file-ext)
   "Construct Grep option to search files by the extension FILE-EXT."
@@ -9030,19 +9985,17 @@ and, when FILE-EXT is a string, the extension filter described by
 (defun projectile-files-with-string (string directory &optional file-ext)
   "Return a list of all files containing STRING in DIRECTORY.
 
-Tries to use rg, ag, ack, git-grep, and grep in that order.  If those
+Tries to use rg, git-grep, and grep in that order.  If those
 are impossible (for instance on Windows), returns a list of all
 files in the project."
   (if (projectile-unixy-system-p)
       (let* ((search-term (shell-quote-argument string))
              (cmd (cond ((executable-find "rg")
                          (projectile--rg-construct-command search-term file-ext))
-                        ((executable-find "ag")
-                         (projectile--ag-construct-command search-term file-ext))
-                        ((executable-find "ack")
-                         (projectile--ack-construct-command search-term file-ext))
                         ((and (executable-find "git")
-                              (eq (projectile-project-vcs) 'git))
+                              ;; DIRECTORY's VCS, not the current project's -
+                              ;; a group search asks about each member in turn
+                              (eq (projectile-project-vcs directory) 'git))
                          (projectile--git-grep-construct-command search-term file-ext))
                         (t
                          (projectile--grep-construct-command search-term file-ext)))))
@@ -9067,6 +10020,33 @@ before it (#1677)."
   (fileloop-initialize-replace from to files 'default)
   (fileloop-continue))
 
+(defun projectile--files-also-in (files others)
+  "Return the members of FILES that are in OTHERS too, in the order of FILES.
+OTHERS is typically a whole project, so it is turned into a hash set
+first instead of being walked once per member of FILES."
+  (let ((set (make-hash-table :test 'equal :size (length others))))
+    (dolist (file others)
+      (puthash file t set))
+    (seq-filter (lambda (file) (gethash file set)) files)))
+
+(defvar projectile-replace-history nil
+  "History of the replacement texts read by Projectile's replace commands.")
+
+(defun projectile--read-replacement (term &optional prompt initial)
+  "Read what to replace TERM with and return it.
+
+Most replacements are an edit of what they replace, so \\`M-n' brings up
+TERM itself to be changed.  Empty input is an empty replacement, which
+deletes the matches.  The replacements have a history of their own,
+`projectile-replace-history'.
+
+PROMPT defaults to \"Replace TERM with: \" under the project's name, and
+INITIAL is text the prompt starts out with."
+  (read-from-minibuffer
+   (or prompt
+       (projectile-prepend-project-name (format "Replace %s with: " term)))
+   initial nil nil 'projectile-replace-history term))
+
 ;;;###autoload
 (defun projectile-replace (&optional arg)
   "Replace a literal string in the project's files.
@@ -9081,22 +10061,19 @@ on which to run the replacement."
          (file-ext (if arg
                        (if (fboundp #'helm-grep-get-file-extensions)
                            (car (helm-grep-get-file-extensions (list directory)))
-                         (read-string
-                          (projectile-prepend-project-name
-                           "With file extension (empty string means all files): ")))
+                         (projectile--read-file-extension-glob directory))
                      nil))
-         (old-text (read-string
+         (old-text (projectile--read-search-term
                     (projectile-prepend-project-name "Replace: ")
+                    (list directory)
                     (projectile-symbol-or-selection-at-point)))
-         (new-text (read-string
-                    (projectile-prepend-project-name
-                     (format "Replace %s with: " old-text))))
+         (new-text (projectile--read-replacement old-text))
          (files (projectile-files-with-string old-text directory file-ext))
          ;; Filter results through the project's file list so that files
          ;; ignored via .projectile or other ignore rules are excluded.
          (project-files (mapcar (lambda (file) (expand-file-name file directory))
                                 (projectile-dir-files directory)))
-         (filtered-files (seq-filter (lambda (f) (member f project-files)) files)))
+         (filtered-files (projectile--files-also-in files project-files)))
     (projectile--replace-in-files (regexp-quote old-text) new-text filtered-files)))
 
 ;;;###autoload
@@ -9110,10 +10087,12 @@ to run the replacement."
                         (file-name-as-directory
                          (read-directory-name "Replace regexp in directory: "))
                       (projectile-acquire-root)))
-         (old-text (read-string
+         (old-text (projectile--read-search-term
                     (projectile-prepend-project-name "Replace regexp: ")
+                    (list directory)
                     (projectile-symbol-or-selection-at-point)))
-         (new-text (read-string
+         (new-text (projectile--read-replacement
+                    old-text
                     (projectile-prepend-project-name
                      (format "Replace regexp %s with: " old-text))))
          (files
@@ -9310,8 +10289,36 @@ often; smaller values keep Emacs more responsive."
   enabled)    ; non-nil when the match will be applied
 
 ;; Buffer-local state of a `*projectile-replace*' buffer.
+(defcustom projectile-search-render-interval 0.1
+  "Seconds to leave between redraws while search results stream in.
+
+The results buffer is redrawn from scratch, so a redraw costs time
+proportional to the matches found so far - about 1 ms at a hundred
+matches and 70 ms at five thousand.  Redrawing on every chunk therefore
+costs roughly the number of chunks times the number of matches, which on
+a large search is most of the run rather than a detail of it.
+
+The redraw at the end of a scan is unconditional, so this only delays
+intermediate states.  Set it to nil to redraw on every chunk."
+  :group 'projectile
+  :type '(choice (const :tag "Redraw on every chunk" nil)
+                 (number :tag "Seconds between redraws"))
+  :package-version '(projectile . "3.5.0"))
+
+(defvar-local projectile-replace--last-render 0.0
+  "When this results buffer was last redrawn, as a `float-time'.
+Zero in a freshly seeded buffer, so the first chunk always draws.")
+
 (defvar-local projectile-replace--root nil
-  "Project root the current results buffer was gathered from.")
+  "Directory the current results buffer's file names are shown relative to.
+For an ordinary search that is the project root; for a search over a
+group of projects it is the innermost directory containing all of them,
+so each match is labelled with the project it came from.")
+(defvar-local projectile-replace--projects nil
+  "Project roots the current results buffer was gathered from.
+Always a list - a one-element one for an ordinary single-project search.
+This, not `projectile-replace--root', is what a re-scan re-reads, so
+re-searching a group of projects covers the same group again.")
 (defvar-local projectile-replace--term nil
   "Raw search term the current results buffer was gathered with.")
 (defvar-local projectile-replace--search nil
@@ -9341,6 +10348,11 @@ search has no known ripgrep equivalent.")
   "List of `projectile-replace--match' structs shown in the results buffer.")
 (defvar-local projectile-replace--truncated nil
   "Non-nil when the match list was capped at `projectile-search-max-matches'.")
+(defvar-local projectile-replace--scan-error nil
+  "What the search tool wrote to stderr when the last scan failed, or nil.
+Set by the ripgrep fast-path when `rg' exits with an error, so a broken
+search (a pattern ripgrep rejects, an unreadable directory) is told apart
+from one that found nothing.")
 (defvar-local projectile-replace--filtered nil
   "Non-nil when the shown match list was pruned by a filter command.
 Re-searching (\\<projectile-replace-mode-map>\\[projectile-replace--refresh]) gathers from scratch and clears this.")
@@ -9422,43 +10434,56 @@ whose NUL bytes would make an in-buffer replacement meaningless."
 (defun projectile-replace--scan-region (file buffer regexp budget)
   "Collect up to BUDGET matches of REGEXP in the current buffer.
 Each match is recorded as a `projectile-replace--match' tagged with
-FILE and BUFFER (nil when scanning a disk re-read)."
+FILE and BUFFER (nil when scanning a disk re-read).
+
+The whole buffer is scanned, whatever it is narrowed to: the search is
+over the file, and a line number counted from the start of a restriction
+would name the wrong line everywhere it is shown or exported."
   (let ((matches nil)
         (count 0)
         (done nil)
-        (tick (and buffer (buffer-chars-modified-tick buffer))))
+        (tick (and buffer (buffer-chars-modified-tick buffer)))
+        ;; Matches come in buffer order, so each line number is the previous
+        ;; one plus the lines in between.  `line-number-at-pos' would count
+        ;; from the top of the buffer for every match.
+        (line 1)
+        (counted-to nil))
     (save-excursion
-      (goto-char (point-min))
-      (while (and (not done)
-                  (< count budget)
-                  (re-search-forward regexp nil t))
-        (if (= (match-beginning 0) (match-end 0))
-            ;; A regexp that can match the empty string (e.g. `^', `a*')
-            ;; leaves point put; advance past it, but at end-of-buffer there
-            ;; is nowhere to advance, so stop rather than spin forever.
-            (if (eobp)
-                (setq done t)
-              (forward-char 1))
-          (let ((beg (match-beginning 0))
-                (end (match-end 0))
-                (md (match-data t))
-                (groups (projectile-replace--capture-groups))
-                line lstart col context)
-            (save-excursion
-              (goto-char beg)
-              (setq line (line-number-at-pos)
-                    lstart (line-beginning-position)
-                    col (- beg lstart)
-                    context (buffer-substring-no-properties
-                             lstart (line-end-position))))
-            (push (projectile-replace--match-create
-                   :file file :buffer buffer :tick tick
-                   :line line :column col :beg beg :end end
-                   :string (buffer-substring-no-properties beg end)
-                   :match-data md :groups groups
-                   :context context :enabled t)
-                  matches)
-            (cl-incf count)))))
+      (save-restriction
+        (widen)
+        (goto-char (point-min))
+        (setq counted-to (point))
+        (while (and (not done)
+                    (< count budget)
+                    (re-search-forward regexp nil t))
+          (if (= (match-beginning 0) (match-end 0))
+              ;; A regexp that can match the empty string (e.g. `^', `a*')
+              ;; leaves point put; advance past it, but at end-of-buffer there
+              ;; is nowhere to advance, so stop rather than spin forever.
+              (if (eobp)
+                  (setq done t)
+                (forward-char 1))
+            (let ((beg (match-beginning 0))
+                  (end (match-end 0))
+                  (md (match-data t))
+                  (groups (projectile-replace--capture-groups))
+                  lstart col context)
+              (save-excursion
+                (goto-char beg)
+                (setq lstart (line-beginning-position)
+                      line (+ line (count-lines counted-to lstart))
+                      counted-to lstart
+                      col (- beg lstart)
+                      context (buffer-substring-no-properties
+                               lstart (line-end-position))))
+              (push (projectile-replace--match-create
+                     :file file :buffer buffer :tick tick
+                     :line line :column col :beg beg :end end
+                     :string (buffer-substring-no-properties beg end)
+                     :match-data md :groups groups
+                     :context context :enabled t)
+                    matches)
+              (cl-incf count))))))
     (nreverse matches)))
 
 (defun projectile-replace--scan-file (file regexp budget)
@@ -9479,7 +10504,19 @@ Binary-looking and unreadable files are skipped."
             (projectile-replace--scan-region file buffer regexp budget)))
       (condition-case nil
           (with-temp-buffer
-            (insert-file-contents file)
+            ;; Read what is on disk.  `insert-file-contents' dispatches
+            ;; through `file-name-handler-alist', so jka-compr decompresses
+            ;; every archive in the candidate set and EPA decrypts every
+            ;; `.gpg' - work thrown away a line later when the result is
+            ;; classified as binary, and which on an encrypted file can stop
+            ;; the whole search on a passphrase prompt.  Only those two
+            ;; handlers are inhibited, so a remote project still reads
+            ;; through TRAMP.
+            (let ((inhibit-file-name-handlers
+                   (append '(jka-compr-handler epa-file-handler)
+                           inhibit-file-name-handlers))
+                  (inhibit-file-name-operation 'insert-file-contents))
+              (insert-file-contents file))
             (unless (projectile-replace--binary-p)
               (let ((case-fold-search fold))
                 (projectile-replace--scan-region file nil regexp budget))))
@@ -9507,7 +10544,7 @@ and `:truncated' (non-nil when the cap was hit)."
 ;; batch runs and the tests drive.  The async driver below reuses the very same
 ;; per-file `projectile-replace--scan-file', so the structs it produces are
 ;; identical to what `--gather' would produce over the same candidate list and
-;; regexp -- only the DELIVERY changes: files are scanned in timer-yielded
+;; regexp - only the DELIVERY changes: files are scanned in timer-yielded
 ;; chunks, matches stream into the results buffer as they are found, and the
 ;; scan can be canceled.  The `case-fold-search' that `--scan-file' reads is
 ;; re-established from the buffer's `projectile-replace--case-fold' inside each
@@ -9529,9 +10566,8 @@ on re-scan, on quit, and from `kill-buffer-hook'."
   (when projectile-replace--scan-timer
     (cancel-timer projectile-replace--scan-timer))
   (when (process-live-p projectile-replace--scan-process)
-    ;; drop our sentinel first so killing it doesn't run the finish handler
-    (set-process-sentinel projectile-replace--scan-process #'ignore)
-    (delete-process projectile-replace--scan-process))
+    ;; drops our sentinel first, so killing it doesn't run the finish handler
+    (projectile-search--rg-delete-process projectile-replace--scan-process))
   ;; Bump the generation so a chunk timer that already fired and is queued
   ;; behind us no-ops rather than resurrecting this scan.
   (cl-incf projectile-replace--scan-generation)
@@ -9610,12 +10646,12 @@ killed BUFFER (leaving no work behind) and against \\`C-g' during a chunk
                       (run-with-timer 0 nil
                                       #'projectile-replace--scan-step
                                       buffer remaining regexp budget on-done generation))
-                (funcall projectile-replace--render-function))
+                (projectile-replace--render-progress))
             ;; finished (or budget-truncated): settle and hand off
             (with-current-buffer buffer
               (setq projectile-replace--scanning nil
                     projectile-replace--scan-timer nil)
-              (funcall projectile-replace--render-function)
+              (projectile-replace--render-preserve)
               (when on-done (funcall on-done buffer)))))
       (quit
        (when (buffer-live-p buffer)
@@ -9629,8 +10665,14 @@ The write-back and export must never run against a partial match set."
   (when projectile-replace--scanning
     (user-error "Still searching; wait for the scan to finish")))
 
-(defun projectile-replace--candidates (term literal case-fold directory)
-  "Return the files under DIRECTORY worth scanning for TERM.
+(defun projectile-replace--candidates (term literal case-fold directories)
+  "Return the files under DIRECTORIES worth scanning for TERM.
+DIRECTORIES is a project root, or a list of them for a search spanning a
+group of projects, in which case each contributes its own file list and
+the result is de-duplicated - two members of a group can nest (a
+monorepo and a project inside it), and a file scanned twice would be
+replaced twice, corrupting it.
+
 For a case-sensitive LITERAL search this narrows to files that contain
 TERM, via `projectile-files-with-string' - which matches
 case-insensitively, so the narrowed set is a safe superset that the scan
@@ -9638,13 +10680,18 @@ then filters exactly - intersected with the project's ignore-aware file
 list.  For a regexp search, or a case-insensitive literal search, it
 returns the whole ignore-aware file list, since those can't be narrowed
 by an external grep this way."
-  (let ((project-files (mapcar (lambda (f) (expand-file-name f directory))
-                               (projectile-dir-files directory))))
-    (if (and literal (not case-fold))
-        (seq-filter (lambda (f) (member f project-files))
-                    (projectile-files-with-string term directory))
-      (seq-remove (lambda (f) (or (file-directory-p f) (not (file-exists-p f))))
-                  project-files))))
+  (delete-dups
+   (mapcan
+    (lambda (directory)
+      (let ((project-files (mapcar (lambda (f) (expand-file-name f directory))
+                                   (projectile-dir-files directory))))
+        (if (and literal (not case-fold))
+            (projectile--files-also-in
+             (projectile-files-with-string term directory) project-files)
+          (seq-remove (lambda (f) (or (file-directory-p f) (not (file-exists-p f))))
+                      project-files))))
+    ;; a recorded group can name a directory that has since been moved away
+    (seq-filter #'projectile--directory-p (ensure-list directories)))))
 
 ;;; Results buffer rendering
 
@@ -9694,31 +10741,40 @@ Shows the term, the replacement (or \"(none)\"), the match and file
 counts, the mode flags (regexp/literal and case), and a note when the
 list has been filtered.  The header carries no `projectile-replace-match'
 property, so match navigation skips it."
+  (projectile-replace--status-header
+   (format "Replace %S with %s"
+           projectile-replace--term
+           (if (and projectile-replace--replacement
+                    (not (string-empty-p projectile-replace--replacement)))
+               (format "%S" projectile-replace--replacement)
+             "(none)"))))
+
+(defun projectile-replace--status-header (title)
+  "Return TITLE and the status line of the current results buffer.
+The status line has the match and file counts, the mode flags
+\(regexp/literal, case, whole-word) and notes for a filtered list and for
+a scan still running.  Shared by the replace and the search reviewer,
+which differ in TITLE alone."
   (let* ((matches projectile-replace--matches)
          (nmatches (length matches))
          (seen (make-hash-table :test 'equal))
-         (repl (if (and projectile-replace--replacement
-                        (not (string-empty-p projectile-replace--replacement)))
-                   (format "%S" projectile-replace--replacement)
-                 "(none)"))
-         nfiles flags)
+         nfiles)
     (dolist (m matches)
       (puthash (projectile-replace--match-file m) t seen))
-    (setq nfiles (hash-table-count seen)
-          flags (concat
-                 (if projectile-replace--literal "[literal]" "[regexp]")
-                 " "
-                 (if projectile-replace--case-fold
-                     "[ignore-case]" "[case-sensitive]")
-                 (if projectile-replace--word " [word]" "")
-                 (if projectile-replace--filtered "  filtered" "")
-                 (projectile-replace--scanning-note nmatches)))
+    (setq nfiles (hash-table-count seen))
     (propertize
-     (format "Replace %S with %s\n%d match%s in %d file%s  %s\n"
-             projectile-replace--term repl
+     (format "%s\n%d match%s in %d file%s  %s\n"
+             title
              nmatches (if (= nmatches 1) "" "es")
              nfiles (if (= nfiles 1) "" "s")
-             flags)
+             (concat
+              (if projectile-replace--literal "[literal]" "[regexp]")
+              " "
+              (if projectile-replace--case-fold
+                  "[ignore-case]" "[case-sensitive]")
+              (if projectile-replace--word " [word]" "")
+              (if projectile-replace--filtered "  filtered" "")
+              (projectile-replace--scanning-note nmatches)))
      'face 'projectile-replace-header)))
 
 (defun projectile-replace--scanning-note (nmatches)
@@ -9732,32 +10788,45 @@ async scan streams matches in."
 
 (defun projectile-replace--render ()
   "Redraw the current results buffer from its buffer-local state."
+  (let ((replacement projectile-replace--replacement)
+        (literal projectile-replace--literal))
+    (projectile-replace--render-results
+     (projectile-replace--header-string)
+     (concat "\\<projectile-replace-mode-map>"
+             "\\[projectile-replace--toggle] toggle  "
+             "\\[projectile-replace--toggle-file] toggle file  "
+             "\\[projectile-replace--set-replacement] set replacement  "
+             "\\[projectile-replace--apply] apply  "
+             "\\[projectile-replace--export] export  "
+             "\\[projectile-replace--refresh] re-search  "
+             "\\[projectile-replace--visit] visit  "
+             "\\[projectile-replace--quit] quit\n")
+     (lambda (m) (projectile-replace--render-line m replacement literal)))))
+
+(defun projectile-replace--render-results (header keys render-line)
+  "Redraw the current results buffer: HEADER, a key summary, the matches.
+KEYS is the first line of the key summary, the commands particular to
+the mode, in `substitute-command-keys' syntax; the second line, the
+commands that reshape the search, is the same in every results buffer.
+RENDER-LINE is called with a match and returns its propertized line.
+The matches are grouped under a header per file."
   (let ((inhibit-read-only t)
         (root projectile-replace--root)
-        (replacement projectile-replace--replacement)
-        (literal projectile-replace--literal)
         (matches projectile-replace--matches)
         (counts (make-hash-table :test 'equal))
         (prev-file nil))
     (dolist (m matches)
       (cl-incf (gethash (projectile-replace--match-file m) counts 0)))
     (erase-buffer)
-    (insert (projectile-replace--header-string))
+    (insert header)
     (insert (substitute-command-keys
-             (concat "\\<projectile-replace-mode-map>"
-                     "\\[projectile-replace--toggle] toggle  "
-                     "\\[projectile-replace--toggle-file] toggle file  "
-                     "\\[projectile-replace--set-replacement] set replacement  "
-                     "\\[projectile-replace--apply] apply  "
-                     "\\[projectile-replace--export] export  "
-                     "\\[projectile-replace--refresh] re-search  "
-                     "\\[projectile-replace--visit] visit  "
-                     "\\[projectile-replace--quit] quit\n"
+             (concat keys
                      "\\[projectile-replace--toggle-case] case  "
                      "\\[projectile-replace--toggle-regexp] regexp/literal  "
                      "\\[projectile-replace--toggle-word] word  "
                      "\\[projectile-replace--keep-matches]/\\[projectile-replace--flush-matches] keep/flush line  "
                      "\\[projectile-replace--keep-files]/\\[projectile-replace--flush-files] keep/flush file\n\n")))
+    (projectile-replace--insert-scan-error)
     (if (null matches)
         (insert "No matches.\n")
       (dolist (m matches)
@@ -9767,16 +10836,31 @@ async scan streams matches in."
             (setq prev-file file)
             (insert (projectile-replace--file-header
                      file root (gethash file counts))))
-          (insert (projectile-replace--render-line m replacement literal)))))
+          (insert (funcall render-line m)))))
     (when projectile-replace--truncated
       (insert (format "\n(showing the first %d matches)\n"
                       projectile-search-max-matches)))
     (goto-char (point-min))))
 
+(defun projectile-replace--insert-scan-error ()
+  "Insert the scan's error output, if any, at point.
+A scan that produced matches all the same did not fail outright, and is
+not announced as if it had."
+  (when projectile-replace--scan-error
+    (insert (propertize (concat (if projectile-replace--matches
+                                    "The search reported errors:\n"
+                                  "The search failed:\n")
+                                projectile-replace--scan-error "\n\n")
+                        'face 'error))))
+
 (defun projectile-replace--render-preserve ()
-  "Redraw the results buffer, keeping point on the same line."
+  "Redraw the results buffer, keeping point on the same line.
+
+Restoring by line rather than by position is what makes this safe while a
+scan is streaming: matches are appended and a file header keeps its line
+count when its tally grows, so the lines already on screen do not move."
   (let ((line (line-number-at-pos)))
-    (projectile-replace--render)
+    (funcall projectile-replace--render-function)
     (goto-char (point-min))
     (forward-line (1- line))))
 
@@ -9843,14 +10927,26 @@ async scan streams matches in."
   (interactive)
   (let ((m (projectile-replace--match-at-point)))
     (unless m (user-error "No match on this line"))
-    (let ((buf (or (projectile-replace--match-buffer m)
-                   (find-file-noselect (projectile-replace--match-file m))))
-          (line (projectile-replace--match-line m))
-          (col (projectile-replace--match-column m)))
+    (let* ((scanned (projectile-replace--match-buffer m))
+           ;; the buffer the scan read may well have been killed since
+           (buf (if (buffer-live-p scanned)
+                    scanned
+                  (find-file-noselect (projectile-replace--match-file m))))
+           (line (projectile-replace--match-line m))
+           (col (projectile-replace--match-column m)))
       (switch-to-buffer-other-window buf)
-      (goto-char (point-min))
-      (forward-line (1- line))
-      (forward-char (min col (- (line-end-position) (point)))))))
+      ;; LINE counts from the top of the file, so find it there, and only
+      ;; give up the buffer's narrowing when the match lies outside it.
+      (let ((pos (save-excursion
+                   (save-restriction
+                     (widen)
+                     (goto-char (point-min))
+                     (forward-line (1- line))
+                     (forward-char (min col (- (line-end-position) (point))))
+                     (point)))))
+        (unless (<= (point-min) pos (point-max))
+          (widen))
+        (goto-char pos)))))
 
 (defun projectile-replace--toggle ()
   "Toggle whether the match on the current line will be applied."
@@ -9881,8 +10977,10 @@ otherwise they are all enabled."
   "Re-read the replacement string and re-render the previews."
   (interactive)
   (setq projectile-replace--replacement
-        (read-string (format "Replace %s with: " projectile-replace--term)
-                     projectile-replace--replacement))
+        (projectile--read-replacement
+         projectile-replace--term
+         (format "Replace %s with: " projectile-replace--term)
+         projectile-replace--replacement))
   (projectile-replace--render-preserve))
 
 (defun projectile-replace--regather ()
@@ -9897,9 +10995,13 @@ resets any per-match include or exclude toggles you had set.  Use the
 filter commands instead to prune the list while preserving the survivors'
 state.  The re-render happens from the (streaming) scan, so callers need
 not render again."
-  (let ((candidates (projectile-replace--candidates
-                     projectile-replace--term projectile-replace--literal
-                     projectile-replace--case-fold projectile-replace--root)))
+  (let* ((term projectile-replace--term)
+         (literal projectile-replace--literal)
+         (case-fold projectile-replace--case-fold)
+         (projects projectile-replace--projects)
+         (candidates (lambda ()
+                       (projectile-replace--candidates
+                        term literal case-fold projects))))
     (setq projectile-replace--filtered nil)
     (projectile-replace--start (current-buffer) candidates
                                projectile-replace--search nil)))
@@ -9998,15 +11100,56 @@ Honors the buffer's case setting."
   (projectile-replace--filter-by
    (lambda (m) (not (projectile-replace--line-matches-p m regexp)))))
 
+(defun projectile-replace--file-filter-suggestions ()
+  "Return regexps worth offering when filtering the results by file.
+The ones made from the file of the match at point come first - its
+directory, its extension and the file itself - followed by the top-level
+directories with matches in them, the one with the most matches first."
+  (let* ((root projectile-replace--root)
+         (names (make-hash-table :test 'equal))
+         (relative (lambda (m)
+                     (let ((file (projectile-replace--match-file m)))
+                       (or (gethash file names)
+                           (puthash file (file-relative-name file root)
+                                    names)))))
+         (counts (make-hash-table :test 'equal))
+         (here (when-let* ((m (projectile-replace--match-at-point)))
+                 (funcall relative m)))
+         directories)
+    (dolist (m projectile-replace--matches)
+      (let ((name (funcall relative m)))
+        (when (string-match "\\`[^/]+/" name)
+          (let ((top (match-string 0 name)))
+            (puthash top (1+ (gethash top counts 0)) counts)))))
+    (maphash (lambda (directory count) (push (cons directory count) directories))
+             counts)
+    (delete-dups
+     (append
+      (when here
+        (delq nil
+              (list (when-let* ((directory (file-name-directory here)))
+                      (concat "^" (regexp-quote directory)))
+                    (when-let* ((extension (file-name-extension here)))
+                      (concat (regexp-quote (concat "." extension)) "$"))
+                    (concat "^" (regexp-quote here) "$"))))
+      (mapcar (lambda (entry) (concat "^" (regexp-quote (car entry))))
+              (sort directories
+                    (lambda (a b)
+                      (if (= (cdr a) (cdr b))
+                          (string< (car a) (car b))
+                        (> (cdr a) (cdr b))))))))))
+
 (defun projectile-replace--keep-files (regexp)
   "Keep only matches whose project-relative file matches REGEXP."
-  (interactive (list (read-regexp "Keep matches whose file matches regexp")))
+  (interactive (list (read-regexp "Keep matches whose file matches regexp"
+                                  (projectile-replace--file-filter-suggestions))))
   (projectile-replace--filter-by
    (lambda (m) (projectile-replace--file-matches-p m regexp))))
 
 (defun projectile-replace--flush-files (regexp)
   "Remove matches whose project-relative file matches REGEXP."
-  (interactive (list (read-regexp "Flush matches whose file matches regexp")))
+  (interactive (list (read-regexp "Flush matches whose file matches regexp"
+                                  (projectile-replace--file-filter-suggestions))))
   (projectile-replace--filter-by
    (lambda (m) (not (projectile-replace--file-matches-p m regexp)))))
 
@@ -10026,15 +11169,20 @@ LITERAL selects verbatim vs. capture-group expansion.  M's stored
 Checked against the current buffer.  This is the authoritative guard
 against stale positions: if the file changed on disk, or the live buffer
 was edited, since the scan, the recorded spans no longer hold the matched
-text and applying them would corrupt unrelated bytes."
-  (cl-every (lambda (m)
-              (let ((beg (projectile-replace--match-beg m))
-                    (end (projectile-replace--match-end m)))
-                (and (integerp beg) (integerp end)
-                     (<= (point-min) beg end (point-max))
-                     (string= (buffer-substring-no-properties beg end)
-                              (projectile-replace--match-string m)))))
-            matches))
+text and applying them would corrupt unrelated bytes.
+
+The positions count from the start of the file, so they are checked
+against the whole buffer, not against whatever it is narrowed to."
+  (save-restriction
+    (widen)
+    (cl-every (lambda (m)
+                (let ((beg (projectile-replace--match-beg m))
+                      (end (projectile-replace--match-end m)))
+                  (and (integerp beg) (integerp end)
+                       (<= (point-min) beg end (point-max))
+                       (string= (buffer-substring-no-properties beg end)
+                                (projectile-replace--match-string m)))))
+              matches)))
 
 (defun projectile-replace--skip (name reason)
   "Warn that NAME is skipped for REASON and return the symbol `skipped'."
@@ -10207,14 +11355,17 @@ so `projectile-replace-undo' can revert it."
 Checked against the current buffer.  This is the guard that keeps an undo
 from corrupting a file that moved on since the replace: unless every
 recorded span still holds the written text, verbatim, the file is left
-alone."
-  (cl-every (lambda (e)
-              (let* ((beg (projectile-replace--undo-edit-beg e))
-                     (new (projectile-replace--undo-edit-new e))
-                     (end (+ beg (length new))))
-                (and (<= (point-min) beg end (point-max))
-                     (string= (buffer-substring-no-properties beg end) new))))
-            edits))
+alone.  As with `projectile-replace--positions-valid-p', the whole
+buffer is what the spans are checked against."
+  (save-restriction
+    (widen)
+    (cl-every (lambda (e)
+                (let* ((beg (projectile-replace--undo-edit-beg e))
+                       (new (projectile-replace--undo-edit-new e))
+                       (end (+ beg (length new))))
+                  (and (<= (point-min) beg end (point-max))
+                       (string= (buffer-substring-no-properties beg end) new))))
+              edits)))
 
 (defun projectile-replace--undo-one (e)
   "Put back the text edit E replaced, in the current buffer."
@@ -10393,17 +11544,16 @@ Projectile's own apply command
     (projectile-replace--export-guidance)
     buf))
 
-(defvar projectile-replace-mode-map
+(defvar projectile-replace--results-map
   (let ((map (make-sparse-keymap)))
+    ;; `define-derived-mode' only gives a mode map this parent when it has
+    ;; none, and the mode maps have this one
+    (set-keymap-parent map special-mode-map)
     (define-key map (kbd "RET") #'projectile-replace--visit)
     (define-key map (kbd "n") #'projectile-replace--goto-next-match)
     (define-key map (kbd "p") #'projectile-replace--goto-prev-match)
     (define-key map (kbd "M-n") #'projectile-replace--goto-next-file)
     (define-key map (kbd "M-p") #'projectile-replace--goto-prev-file)
-    (define-key map (kbd "t") #'projectile-replace--toggle)
-    (define-key map (kbd "SPC") #'projectile-replace--toggle)
-    (define-key map (kbd "f") #'projectile-replace--toggle-file)
-    (define-key map (kbd "r") #'projectile-replace--set-replacement)
     (define-key map (kbd "c") #'projectile-replace--toggle-case)
     (define-key map (kbd "x") #'projectile-replace--toggle-regexp)
     (define-key map (kbd "w") #'projectile-replace--toggle-word)
@@ -10412,10 +11562,22 @@ Projectile's own apply command
     (define-key map (kbd "K") #'projectile-replace--keep-files)
     (define-key map (kbd "D") #'projectile-replace--flush-files)
     (define-key map (kbd "e") #'projectile-replace--export)
-    (define-key map (kbd "!") #'projectile-replace--apply)
-    (define-key map (kbd "C-c C-c") #'projectile-replace--apply)
     (define-key map (kbd "g") #'projectile-replace--refresh)
     (define-key map (kbd "q") #'projectile-replace--quit)
+    map)
+  "The keys every results buffer has: moving around and reshaping the search.
+The parent of `projectile-replace-mode-map' and
+`projectile-search-mode-map', which add what is particular to each.")
+
+(defvar projectile-replace-mode-map
+  (let ((map (make-sparse-keymap)))
+    (set-keymap-parent map projectile-replace--results-map)
+    (define-key map (kbd "t") #'projectile-replace--toggle)
+    (define-key map (kbd "SPC") #'projectile-replace--toggle)
+    (define-key map (kbd "f") #'projectile-replace--toggle-file)
+    (define-key map (kbd "r") #'projectile-replace--set-replacement)
+    (define-key map (kbd "!") #'projectile-replace--apply)
+    (define-key map (kbd "C-c C-c") #'projectile-replace--apply)
     map)
   "Keymap for `projectile-replace-mode'.")
 
@@ -10446,14 +11608,16 @@ write back to the files.
 
 (defun projectile-replace--seed (buf mode root term regexp replacement
                                      literal case-fold &optional word
-                                     rg-pattern)
+                                     rg-pattern projects)
   "Put BUF in MODE and seed its results-buffer state, with no matches yet.
 ROOT, TERM, REGEXP, REPLACEMENT, LITERAL, CASE-FOLD, WORD and RG-PATTERN
 seed the search parameters; the match list starts empty, ready for a
-\(sync or async) scan to fill it."
+\(sync or async) scan to fill it.  PROJECTS is the list of project roots
+searched, defaulting to just ROOT."
   (with-current-buffer buf
     (funcall mode)
-    (setq projectile-replace--root root
+    (setq projectile-replace--projects (or projects (list root))
+          projectile-replace--root root
           projectile-replace--term term
           projectile-replace--search regexp
           projectile-replace--replacement replacement
@@ -10490,15 +11654,23 @@ seed the search parameters; the match list starts empty, ready for a
   "Return the ripgrep executable name if available, else nil."
   (and (executable-find "rg") "rg"))
 
-(defun projectile-search--rg-fastpath-p (literal &optional rg-pattern)
+(defun projectile-search--rg-fastpath-p (literal &optional rg-pattern roots)
   "Return non-nil when the search reviewer should use the ripgrep fast-path.
 True for a LITERAL search, or for a non-literal one that supplied
 RG-PATTERN (a ripgrep-syntax equivalent of its Emacs regexp), when
-`projectile-search-use-ripgrep' is set, `rg' is available, and we are
-interactive; batch (`noninteractive') keeps the deterministic elisp scan."
+`projectile-search-use-ripgrep' is set, `rg' is available, this Emacs can
+parse the JSON it reports in, and we are interactive; batch
+\(`noninteractive') keeps the deterministic elisp scan.
+
+ROOTS are the directories the search covers, defaulting to
+`default-directory'.  A remote one rules the fast-path out: `rg' is
+started as a local process, which for a remote directory would search
+some local directory instead and report its hits under remote names."
   (and projectile-search-use-ripgrep
        (or literal rg-pattern)
        (not noninteractive)
+       (not (seq-some #'file-remote-p (or roots (list default-directory))))
+       (json-available-p)
        (projectile-search--rg-executable)
        t))
 
@@ -10600,7 +11772,7 @@ finish the scan."
           (when new
             (setq projectile-replace--matches
                   (append projectile-replace--matches new)))
-          (funcall projectile-replace--render-function)
+          (projectile-replace--render-progress)
           projectile-replace--truncated)))))
 
 (defun projectile-search--rg-finish (buffer on-done)
@@ -10611,84 +11783,166 @@ against a killed BUFFER."
   (when (buffer-live-p buffer)
     (with-current-buffer buffer
       (when (process-live-p projectile-replace--scan-process)
-        (set-process-sentinel projectile-replace--scan-process #'ignore)
-        (delete-process projectile-replace--scan-process))
+        (projectile-search--rg-delete-process projectile-replace--scan-process))
       (setq projectile-replace--scanning nil
             projectile-replace--scan-process nil
             projectile-replace--scan-timer nil)
-      (funcall projectile-replace--render-function)
+      (projectile-replace--render-preserve)
       (when on-done (funcall on-done buffer)))))
+
+(defun projectile-search--rg-stderr-process ()
+  "Return a pipe process that collects what one `rg' run writes to stderr.
+The text accumulates in the process's `text' property.  A pipe of its
+own keeps a diagnostic line (an unreadable directory, say) out of the
+JSON stream, where it could split a match across filter chunks, and a
+pipe per run keeps the output of one project's `rg' from being taken for
+another's.  Emacs does not delete it along with the `rg' it serves; see
+`projectile-search--rg-delete-process'."
+  (make-pipe-process
+   :name "projectile-search-rg-stderr"
+   :buffer nil
+   :noquery t
+   :coding 'utf-8-unix
+   :sentinel #'ignore
+   :filter (lambda (proc output)
+             (process-put proc 'text
+                          (concat (process-get proc 'text) output)))))
+
+(defun projectile-search--rg-delete-process (proc)
+  "Delete the `rg' process PROC and its stderr pipe, running no sentinel."
+  (set-process-sentinel proc #'ignore)
+  (when-let* ((stderr (process-get proc 'projectile-stderr)))
+    (delete-process stderr))
+  (delete-process proc))
+
+(defun projectile-search--rg-failure (proc)
+  "Return what the finished `rg' PROC wrote to stderr if it failed, else nil.
+ripgrep exits with 0 when it matched and 1 when it did not; anything
+else, or dying from a signal, is a failure.  It can fail and still have
+printed matches (one unreadable directory is enough), so the caller
+keeps whatever arrived."
+  (let ((stderr (process-get proc 'projectile-stderr)))
+    (prog1
+        (when (or (eq (process-status proc) 'signal)
+                  (> (process-exit-status proc) 1))
+          ;; The pipe can still be holding output when the sentinel of the
+          ;; main process runs.  Waiting on that one process alone keeps
+          ;; timers and other processes from running in the middle of the
+          ;; sentinel.
+          (while (accept-process-output stderr 0.05 nil 1))
+          (let ((output (string-trim (or (process-get stderr 'text) ""))))
+            (if (string-empty-p output)
+                (format "ripgrep exited abnormally (%s)"
+                        (process-exit-status proc))
+              output)))
+      (delete-process stderr))))
 
 (defun projectile-search--gather-rg (buffer term on-done)
   "Scan for literal TERM into BUFFER via `rg --json', then call ON-DONE.
 When BUFFER carries a `projectile-replace--rg-pattern', that
 ripgrep-syntax regexp is searched for instead of the literal TERM.
-Resets BUFFER's match list and scanning state, launches `rg' as a
-subprocess reading ROOT, CASE-FOLD and the ignore globs from BUFFER's
-buffer-locals, and streams parsed matches into the buffer as ripgrep
-emits them, re-rendering per output chunk.  `projectile-search-max-matches'
-is honored (the process is killed when the cap is hit) and the scan is
-cancelable and kill-safe exactly like the elisp async engine: the process
-is registered in `projectile-replace--scan-process' so
-`projectile-replace--cancel-scan' (re-search, quit, kill-buffer) can kill
-it, leaving no orphan.  ON-DONE (or nil) is called in BUFFER when the scan
-finishes."
-  (let* ((root (buffer-local-value 'projectile-replace--root buffer))
-         (case-fold (buffer-local-value 'projectile-replace--case-fold buffer))
-         (word (buffer-local-value 'projectile-replace--word buffer))
-         (pattern (buffer-local-value 'projectile-replace--rg-pattern buffer))
-         (globs (projectile--project-ignore-globs root))
-         (command (projectile-search--rg-command term case-fold word globs
-                                                 pattern))
-         (pending ""))
-    (with-current-buffer buffer
-      (setq projectile-replace--matches nil
-            projectile-replace--truncated nil
-            projectile-replace--filtered nil
-            projectile-replace--scanning t
-            projectile-replace--scan-timer nil
-            projectile-replace--scan-process nil))
-    (let* (;; run rg IN the project root so the relative `./' search path and
-           ;; the `/'-anchored ignore globs resolve against it
-           (default-directory root)
-           ;; keep rg's stderr out of the JSON stream, so a diagnostic line
-           ;; (e.g. an unreadable directory) can't split a match across filter
-           ;; chunks and get silently dropped
-           (stderr-buffer (get-buffer-create " *projectile-search-rg-stderr*"))
-           (_ (with-current-buffer stderr-buffer (erase-buffer)))
-           (proc
-           (make-process
-            :name "projectile-search-rg"
-            :buffer nil
-            :command command
-            :connection-type 'pipe
-            :noquery t
-            :stderr stderr-buffer
-            :coding 'utf-8-unix
-            :filter
-            (lambda (_proc output)
-              (when (buffer-live-p buffer)
-                (with-current-buffer buffer
-                  (unless projectile-replace--truncated
-                    (setq pending (concat pending output))
-                    (let ((parts (split-string pending "\n")))
-                      ;; the last element is the (possibly empty) partial line
-                      (setq pending (car (last parts)))
-                      (when (projectile-search--rg-ingest
-                             buffer (butlast parts) root)
-                        (projectile-search--rg-finish buffer on-done)))))))
-            :sentinel
-            (lambda (proc _event)
-              (when (and (buffer-live-p buffer)
-                         (memq (process-status proc) '(exit signal)))
-                (with-current-buffer buffer
-                  (when (eq proc projectile-replace--scan-process)
-                    (unless projectile-replace--truncated
-                      (projectile-search--rg-ingest buffer (list pending) root))
-                    (projectile-search--rg-finish buffer on-done))))))))
-      (with-current-buffer buffer
-        (setq projectile-replace--scan-process proc))
-      proc)))
+Resets BUFFER's match list and scanning state, then walks
+`projectile-replace--projects' one project at a time, streaming parsed
+matches into the buffer as ripgrep emits them and re-rendering per output
+chunk.
+
+One `rg' per project rather than one `rg' over the group, because the
+ignore globs are root-anchored: they only mean what they say when ripgrep
+runs inside the project that wrote them.  The runs are sequential, so a
+single process is live at a time and cancellation stays as simple as it
+was for one project.
+
+`projectile-search-max-matches' is honored across the whole group (the
+run stops when the cap is hit) and the scan is cancelable and kill-safe
+exactly like the elisp async engine: the live process is registered in
+`projectile-replace--scan-process' so `projectile-replace--cancel-scan'
+\(re-search, quit, kill-buffer) can kill it, leaving no orphan.  ON-DONE
+\(or nil) is called in BUFFER when the last project has been scanned."
+  (with-current-buffer buffer
+    (setq projectile-replace--matches nil
+          projectile-replace--truncated nil
+          projectile-replace--filtered nil
+          projectile-replace--scanning t
+          projectile-replace--scan-timer nil
+          projectile-replace--scan-process nil))
+  (projectile-search--rg-scan-roots
+   buffer term
+   (buffer-local-value 'projectile-replace--projects buffer)
+   (buffer-local-value 'projectile-replace--scan-generation buffer)
+   on-done))
+
+(defun projectile-search--rg-scan-roots (buffer term roots generation on-done)
+  "Run `rg' for TERM over the first of ROOTS, chaining to the rest on exit.
+Matches accumulate in BUFFER across the whole of ROOTS.  GENERATION is
+`projectile-replace--scan-generation' as it stood when the scan began, so
+a process outliving a cancelled scan cannot resume the chain.  Calls
+`projectile-search--rg-finish' with ON-DONE once ROOTS is exhausted or
+the match cap is hit."
+  (if (or (null roots) (not (buffer-live-p buffer)))
+      (projectile-search--rg-finish buffer on-done)
+    (let* (;; a group may be spelled with `~'; ripgrep needs a real working
+           ;; directory, and the parsed paths have to carry the absolute
+           ;; spelling the results buffer relativises against
+           (root (file-name-as-directory (expand-file-name (car roots))))
+           (case-fold (buffer-local-value 'projectile-replace--case-fold buffer))
+           (word (buffer-local-value 'projectile-replace--word buffer))
+           (pattern (buffer-local-value 'projectile-replace--rg-pattern buffer))
+           (globs (projectile--project-ignore-globs root))
+           (command (projectile-search--rg-command term case-fold word globs
+                                                   pattern))
+           (pending "")
+           (continue
+            (lambda ()
+              (projectile-search--rg-scan-roots buffer term (cdr roots)
+                                                generation on-done))))
+      (let* (;; run rg IN the project root so the relative `./' search path and
+             ;; the `/'-anchored ignore globs resolve against it
+             (default-directory root)
+             (stderr (projectile-search--rg-stderr-process))
+             (proc
+              (make-process
+               :name "projectile-search-rg"
+               :buffer nil
+               :command command
+               :connection-type 'pipe
+               :noquery t
+               :stderr stderr
+               :coding 'utf-8-unix
+               :filter
+               (lambda (_proc output)
+                 (when (buffer-live-p buffer)
+                   (with-current-buffer buffer
+                     (unless projectile-replace--truncated
+                       (setq pending (concat pending output))
+                       (let ((parts (split-string pending "\n")))
+                         ;; the last element is the (possibly empty) partial line
+                         (setq pending (car (last parts)))
+                         (when (projectile-search--rg-ingest
+                                buffer (butlast parts) root)
+                           (projectile-search--rg-finish buffer on-done)))))))
+               :sentinel
+               (lambda (proc _event)
+                 (when (memq (process-status proc) '(exit signal))
+                   ;; asked for first and unconditionally: it is also what
+                   ;; disposes of the stderr pipe
+                   (let ((failure (projectile-search--rg-failure proc)))
+                     (when (buffer-live-p buffer)
+                       (with-current-buffer buffer
+                         (when (and (eq proc projectile-replace--scan-process)
+                                    (= generation
+                                       projectile-replace--scan-generation))
+                           ;; in a group the first failure is the one reported
+                           (unless projectile-replace--scan-error
+                             (setq projectile-replace--scan-error failure))
+                           (if (or projectile-replace--truncated
+                                   (projectile-search--rg-ingest
+                                    buffer (list pending) root))
+                               (projectile-search--rg-finish buffer on-done)
+                             (funcall continue)))))))))))
+        (process-put proc 'projectile-stderr stderr)
+        (with-current-buffer buffer
+          (setq projectile-replace--scan-process proc))
+        proc))))
 
 (defun projectile-replace--word-boundary-regexp (regexp)
   "Fence REGEXP with word boundaries so it only matches whole words.
@@ -10705,38 +11959,64 @@ otherwise returns REGEXP unchanged."
       (projectile-replace--word-boundary-regexp regexp)
     regexp))
 
+(defun projectile-replace--resolve-candidates (candidates)
+  "Return CANDIDATES as a list, calling it first when it is a function.
+Only the elisp scanner reads the candidate list; the ripgrep fast-path
+asks ripgrep to walk the tree itself and never looks at it.  Callers that
+might take either path therefore pass a function, so the walk - which
+shells out per project - is paid for only when something is going to scan
+its result."
+  (if (functionp candidates) (funcall candidates) candidates))
+
+(defun projectile-replace--render-progress ()
+  "Redraw the current results buffer, subject to throttling.
+Redraws no more often than `projectile-search-render-interval'.  For use
+while a scan is streaming; the redraw that settles a finished scan is
+unconditional, so a skipped intermediate draw is never the last word."
+  (let ((now (float-time)))
+    (when (or (null projectile-search-render-interval)
+              (>= (- now projectile-replace--last-render)
+                  projectile-search-render-interval))
+      (setq projectile-replace--last-render now)
+      (projectile-replace--render-preserve))))
+
 (defun projectile-replace--start (buffer candidates regexp on-done)
   "Fill BUFFER's match list by scanning CANDIDATES for REGEXP.
 Cancels any in-flight scan in BUFFER first, then scans with the async
 chunked driver when `projectile-replace--async-p' holds and otherwise
 synchronously (always in batch), so the final match list is identical
-either way -- only delivery differs.  BUFFER is re-rendered when done and
+either way - only delivery differs.  BUFFER is re-rendered when done and
 ON-DONE (or nil) is called in it.
 
 As an optional accelerator, a read-only search-reviewer BUFFER doing a
 literal search (or one carrying a `projectile-replace--rg-pattern') takes
 the ripgrep fast-path (`projectile-search--gather-rg') when
 `projectile-search--rg-fastpath-p' holds; the replace reviewer and the
-plain regexp search always take the elisp path below."
+plain regexp search always take the elisp path below.  A search spanning
+several projects takes it too - `projectile-search--gather-rg' runs one
+`rg' per project in turn."
   (with-current-buffer buffer
-    (projectile-replace--cancel-scan))
+    (projectile-replace--cancel-scan)
+    (setq projectile-replace--scan-error nil))
   (cond
    ((with-current-buffer buffer
       (and (derived-mode-p 'projectile-search-mode)
            (projectile-search--rg-fastpath-p projectile-replace--literal
-                                             projectile-replace--rg-pattern)))
+                                             projectile-replace--rg-pattern
+                                             projectile-replace--projects)))
     (projectile-search--gather-rg
      buffer (buffer-local-value 'projectile-replace--term buffer) on-done))
    ((projectile-replace--async-p)
     (projectile-replace--gather-async
-     candidates
+     (projectile-replace--resolve-candidates candidates)
      (with-current-buffer buffer (projectile-replace--effective-regexp regexp))
      buffer on-done))
    (t
     (with-current-buffer buffer
       (let* ((case-fold-search projectile-replace--case-fold)
              (result (projectile-replace--gather
-                      candidates (projectile-replace--effective-regexp regexp))))
+                      (projectile-replace--resolve-candidates candidates)
+                      (projectile-replace--effective-regexp regexp))))
         (setq projectile-replace--matches (plist-get result :matches)
               projectile-replace--truncated (plist-get result :truncated)
               projectile-replace--scanning nil
@@ -10745,25 +12025,35 @@ plain regexp search always take the elisp path below."
       (when on-done (funcall on-done buffer))))))
 
 (defun projectile-replace--open-finish (buffer)
-  "Announce truncation once the scan filling BUFFER has finished."
+  "Announce a failure or truncation once the scan filling BUFFER has finished."
   (with-current-buffer buffer
-    (when projectile-replace--truncated
-      (message "%s"
-               (projectile-prepend-project-name
-                (format "showing the first %d matches"
-                        projectile-search-max-matches))))))
+    (let ((notes
+           (delq nil
+                 (list
+                  (when projectile-replace--scan-error
+                    (concat (if projectile-replace--matches
+                                "search reported errors: "
+                              "search failed: ")
+                            (car (split-string projectile-replace--scan-error
+                                               "\n"))))
+                  (when projectile-replace--truncated
+                    (format "showing the first %d matches"
+                            projectile-search-max-matches))))))
+      (when notes
+        (message "%s" (projectile-prepend-project-name
+                       (string-join notes "; ")))))))
 
 (defun projectile-replace--open (mode buf-name root term regexp replacement
                                       literal case-fold candidates no-match-msg
-                                      &optional word rg-pattern)
+                                      &optional word rg-pattern projects)
   "Open BUF-NAME in MODE and scan CANDIDATES for REGEXP into it.
 When scanning is asynchronous the buffer is shown immediately and matches
 stream in; when synchronous (always in batch) the scan completes first
 and, to preserve the pre-async behavior, no buffer is shown when nothing
-matched -- NO-MATCH-MSG is issued instead.  Returns the results buffer,
+matched - NO-MATCH-MSG is issued instead.  Returns the results buffer,
 or nil on the synchronous no-match path.  ROOT, TERM, REGEXP,
-REPLACEMENT, LITERAL, CASE-FOLD, WORD and RG-PATTERN seed the buffer
-state."
+REPLACEMENT, LITERAL, CASE-FOLD, WORD, RG-PATTERN and PROJECTS seed the
+buffer state."
   ;; re-running the command must not orphan a scan still filling an earlier
   ;; instance of the buffer (re-seeding resets its buffer-locals)
   (when-let* ((existing (get-buffer buf-name)))
@@ -10774,10 +12064,11 @@ state."
           ;; engine is off (`projectile-search-async' nil); `--start' then
           ;; dispatches it to ripgrep
           (and (eq mode #'projectile-search-mode)
-               (projectile-search--rg-fastpath-p literal rg-pattern)))
+               (projectile-search--rg-fastpath-p literal rg-pattern
+                                                 (or projects (list root)))))
       (let ((buf (get-buffer-create buf-name)))
         (projectile-replace--seed buf mode root term regexp replacement
-                                  literal case-fold word rg-pattern)
+                                  literal case-fold word rg-pattern projects)
         (with-current-buffer buf
           (setq projectile-replace--scanning t)
           (funcall projectile-replace--render-function))
@@ -10789,14 +12080,15 @@ state."
            (scan-regexp (if word
                             (projectile-replace--word-boundary-regexp regexp)
                           regexp))
-           (result (projectile-replace--gather candidates scan-regexp))
+           (result (projectile-replace--gather
+                    (projectile-replace--resolve-candidates candidates) scan-regexp))
            (matches (plist-get result :matches))
            (truncated (plist-get result :truncated)))
       (if (null matches)
           (progn (when no-match-msg (message "%s" no-match-msg)) nil)
         (let ((buf (get-buffer-create buf-name)))
           (projectile-replace--seed buf mode root term regexp replacement
-                                    literal case-fold word rg-pattern)
+                                    literal case-fold word rg-pattern projects)
           (with-current-buffer buf
             (setq projectile-replace--matches matches
                   projectile-replace--truncated truncated)
@@ -10820,13 +12112,12 @@ state."
 LITERAL non-nil runs a literal replace; otherwise the search term is an
 Emacs regexp and the replacement may reference capture groups."
   (let* ((root (projectile-acquire-root))
-         (term (read-string
+         (term (projectile--read-search-term
                 (projectile-prepend-project-name
                  (if literal "Replace: " "Replace regexp: "))
+                (list root)
                 (projectile-symbol-or-selection-at-point)))
-         (replacement (read-string
-                       (projectile-prepend-project-name
-                        (format "Replace %s with: " term))))
+         (replacement (projectile--read-replacement term))
          (regexp (if literal (regexp-quote term) term))
          (case-fold case-fold-search)
          (word projectile-search-whole-word)
@@ -10883,28 +12174,8 @@ Shows the term, the match and file counts, the mode flags
 \(regexp/literal and case), and a note when the list has been filtered.
 Carries no `projectile-replace-match' property, so match navigation
 skips it."
-  (let* ((matches projectile-replace--matches)
-         (nmatches (length matches))
-         (seen (make-hash-table :test 'equal))
-         nfiles flags)
-    (dolist (m matches)
-      (puthash (projectile-replace--match-file m) t seen))
-    (setq nfiles (hash-table-count seen)
-          flags (concat
-                 (if projectile-replace--literal "[literal]" "[regexp]")
-                 " "
-                 (if projectile-replace--case-fold
-                     "[ignore-case]" "[case-sensitive]")
-                 (if projectile-replace--word " [word]" "")
-                 (if projectile-replace--filtered "  filtered" "")
-                 (projectile-replace--scanning-note nmatches)))
-    (propertize
-     (format "Search %S\n%d match%s in %d file%s  %s\n"
-             projectile-replace--term
-             nmatches (if (= nmatches 1) "" "es")
-             nfiles (if (= nfiles 1) "" "s")
-             flags)
-     'face 'projectile-replace-header)))
+  (projectile-replace--status-header
+   (format "Search %S" projectile-replace--term)))
 
 (defun projectile-search--render-line (m)
   "Return the propertized results line for match M.
@@ -10929,41 +12200,15 @@ property so the shared navigation, visit and filter commands find it."
 
 (defun projectile-search--render ()
   "Redraw the current search results buffer from its buffer-local state."
-  (let ((inhibit-read-only t)
-        (root projectile-replace--root)
-        (matches projectile-replace--matches)
-        (counts (make-hash-table :test 'equal))
-        (prev-file nil))
-    (dolist (m matches)
-      (cl-incf (gethash (projectile-replace--match-file m) counts 0)))
-    (erase-buffer)
-    (insert (projectile-search--header-string))
-    (insert (substitute-command-keys
-             (concat "\\<projectile-search-mode-map>"
-                     "\\[projectile-replace--visit] visit  "
-                     "\\[projectile-replace--refresh] re-search  "
-                     "\\[projectile-search--to-replace] replace these  "
-                     "\\[projectile-replace--export] export  "
-                     "\\[projectile-replace--quit] quit\n"
-                     "\\[projectile-replace--toggle-case] case  "
-                     "\\[projectile-replace--toggle-regexp] regexp/literal  "
-                     "\\[projectile-replace--toggle-word] word  "
-                     "\\[projectile-replace--keep-matches]/\\[projectile-replace--flush-matches] keep/flush line  "
-                     "\\[projectile-replace--keep-files]/\\[projectile-replace--flush-files] keep/flush file\n\n")))
-    (if (null matches)
-        (insert "No matches.\n")
-      (dolist (m matches)
-        (let ((file (projectile-replace--match-file m)))
-          (unless (equal prev-file file)
-            (when prev-file (insert "\n"))
-            (setq prev-file file)
-            (insert (projectile-replace--file-header
-                     file root (gethash file counts))))
-          (insert (projectile-search--render-line m)))))
-    (when projectile-replace--truncated
-      (insert (format "\n(showing the first %d matches)\n"
-                      projectile-search-max-matches)))
-    (goto-char (point-min))))
+  (projectile-replace--render-results
+   (projectile-search--header-string)
+   (concat "\\<projectile-search-mode-map>"
+           "\\[projectile-replace--visit] visit  "
+           "\\[projectile-replace--refresh] re-search  "
+           "\\[projectile-search--to-replace] replace these  "
+           "\\[projectile-replace--export] export  "
+           "\\[projectile-replace--quit] quit\n")
+   #'projectile-search--render-line))
 
 (defun projectile-search--to-replace ()
   "Hand the current search to the reviewable replace UI.
@@ -10973,39 +12218,24 @@ any filtering is undone and every match comes back enabled), mirroring
 `projectile-replace-review'."
   (interactive)
   (let* ((root projectile-replace--root)
+         (projects projectile-replace--projects)
          (term projectile-replace--term)
          (literal projectile-replace--literal)
          (case-fold projectile-replace--case-fold)
          (word projectile-replace--word)
          (regexp projectile-replace--search)
-         (replacement (read-string
-                       (projectile-prepend-project-name
-                        (format "Replace %s with: " term))))
-         (candidates (projectile-replace--candidates term literal case-fold root)))
+         (replacement (projectile--read-replacement term))
+         (candidates (projectile-replace--candidates term literal case-fold projects)))
     (projectile-replace--open
      #'projectile-replace-mode projectile-replace-buffer-name
      root term regexp replacement literal case-fold candidates
      (projectile-prepend-project-name (format "No matches for %s" term))
-     word)))
+     word nil projects)))
 
 (defvar projectile-search-mode-map
   (let ((map (make-sparse-keymap)))
-    (define-key map (kbd "RET") #'projectile-replace--visit)
-    (define-key map (kbd "n") #'projectile-replace--goto-next-match)
-    (define-key map (kbd "p") #'projectile-replace--goto-prev-match)
-    (define-key map (kbd "M-n") #'projectile-replace--goto-next-file)
-    (define-key map (kbd "M-p") #'projectile-replace--goto-prev-file)
-    (define-key map (kbd "c") #'projectile-replace--toggle-case)
-    (define-key map (kbd "x") #'projectile-replace--toggle-regexp)
-    (define-key map (kbd "w") #'projectile-replace--toggle-word)
-    (define-key map (kbd "k") #'projectile-replace--keep-matches)
-    (define-key map (kbd "d") #'projectile-replace--flush-matches)
-    (define-key map (kbd "K") #'projectile-replace--keep-files)
-    (define-key map (kbd "D") #'projectile-replace--flush-files)
-    (define-key map (kbd "e") #'projectile-replace--export)
+    (set-keymap-parent map projectile-replace--results-map)
     (define-key map (kbd "r") #'projectile-search--to-replace)
-    (define-key map (kbd "g") #'projectile-replace--refresh)
-    (define-key map (kbd "q") #'projectile-replace--quit)
     map)
   "Keymap for `projectile-search-mode'.")
 
@@ -11037,27 +12267,19 @@ matches to a `grep-mode' buffer for wgrep or Emacs 31's `grep-edit-mode'.
 (defun projectile-search--review (literal)
   "Gather matches for a project-wide search and pop the read-only results buffer.
 LITERAL non-nil searches for a literal string; otherwise the term is an
-Emacs regexp.  There is no replacement prompt."
-  (let* ((root (projectile-acquire-root))
-         (term (projectile--read-search-string-with-default
-                (format "Search %s%s for"
-                        (projectile--search-tool-tag
-                         (if (and literal (projectile-search--rg-fastpath-p t))
-                             "ripgrep" "elisp"))
-                        (if literal "" " regexp"))))
-         (regexp (if literal (regexp-quote term) term))
-         (case-fold case-fold-search)
-         (word projectile-search-whole-word)
-         (candidates (projectile-replace--candidates term literal case-fold root)))
-    ;; SEAM: everything above computes the candidate file list; the shared
-    ;; opener below seeds the buffer and scans -- synchronously in batch,
-    ;; asynchronously (streaming) when interactive -- then renders whatever
-    ;; matches come back.
-    (projectile-replace--open
-     #'projectile-search-mode projectile-search-buffer-name
-     root term regexp nil literal case-fold candidates
-     (projectile-prepend-project-name (format "No matches for %s" term))
-     word)))
+Emacs regexp.  There is no replacement prompt.
+
+This is `projectile-search-in-projects' over the one project you are in;
+the prompt is built here because only the single-project case can name
+the tool that will do the scanning."
+  (let ((roots (list (projectile-acquire-root))))
+    (projectile-search-in-projects
+     roots literal
+     (format "Search %s%s for"
+             (projectile--search-tool-tag
+              (if (and literal (projectile-search--rg-fastpath-p t nil roots))
+                  "ripgrep" "elisp"))
+             (if literal "" " regexp")))))
 
 ;;;###autoload
 (defun projectile-search-review ()
@@ -11156,7 +12378,16 @@ in the results buffer.  The keyword does not have to sit in a comment.
 With a prefix argument ARG, prompt for which keywords to search for
 instead of using all of them."
   (interactive "P")
-  (let* ((root (projectile-acquire-root))
+  (projectile-todos-in-projects (list (projectile-acquire-root)) arg))
+
+;;;###autoload
+(defun projectile-todos-in-projects (projects &optional arg)
+  "Collect the TODO-style annotations of PROJECTS into the search reviewer.
+With ARG non-nil, prompt for which keywords to search for.  PROJECTS is a
+list of project roots, so one project and a whole group take the same
+path; see `projectile-search-in-projects' for what changes when there is
+more than one."
+  (let* ((projects (projectile--project-group projects "projects"))
          (keywords (or (if arg
                            (projectile-todos--read-keywords)
                          projectile-todo-keywords)
@@ -11165,15 +12396,23 @@ instead of using all of them."
          (rg-pattern (projectile-todos--rg-pattern keywords))
          ;; the term IS the regexp, so the in-buffer toggles keep working
          (case-fold nil)
-         (candidates (projectile-replace--candidates regexp nil case-fold root)))
+         (candidates (lambda ()
+                       (projectile-replace--candidates regexp nil case-fold projects))))
     (projectile-replace--open
      #'projectile-search-mode projectile-search-buffer-name
-     root regexp regexp nil nil case-fold candidates
+     (or (projectile--common-parent projects) "/")
+     regexp regexp nil nil case-fold candidates
      (projectile-prepend-project-name
       (format "No %s annotations found" (string-join keywords "/")))
      ;; The pattern is already word-fenced and ends in a delimiter, so the
      ;; whole-word fence could never match; whole-word mode is not seeded here.
-     nil rg-pattern)))
+     nil rg-pattern projects)))
+
+;;; Project buffer commands
+;;
+;; Acting on the buffers that belong to the project - killing them, saving
+;; them - and the condition language `projectile-kill-buffers-filter' uses to
+;; decide which ones are in scope.
 
 (defun projectile--buffer-matches-conditions (buffer conditions)
   "Return non-nil if BUFFER satisfies any condition in CONDITIONS.
@@ -11255,6 +12494,13 @@ The buffers are killed according to the value of
           (save-buffer)))
       (message "[%s] Saved %d buffers" project-name (length modified-buffers)))))
 
+;;; Dired, version control and recent files
+;;
+;; Commands that hand the project root to something else: Dired, the VC
+;; interface, and `recentf' filtered down to the project.  The path of a
+;; project's on-disk cache file is worked out at the end of it, having
+;; nowhere better to live.
+
 (defun projectile--dired (dired-fn &optional arg)
   "Open the project root in dired using DIRED-FN.
 DIRED-FN is a `dired'-like command; passing `dired-other-window' or
@@ -11297,7 +12543,7 @@ directory to open."
                     (list
                      (projectile-completing-read
                       "Open project VC in: "
-                      projectile-known-projects
+                      (projectile-known-projects)
                       :category 'projectile-project
                       :caller 'projectile-read-project))))
   (unless project-root
@@ -11345,6 +12591,13 @@ Acts on the current project if not specified explicitly."
   (if project-root
       (expand-file-name projectile-cache-file project-root)
     (projectile-expand-root projectile-cache-file)))
+
+;;; Lifecycle command plumbing
+;;
+;; What the configure/compile/test/install/package/run commands are made of,
+;; as opposed to the commands themselves (see `;;; Lifecycle commands'): the
+;; per-project caches of the last command used, the dirconfig overrides, and
+;; the phase descriptors that tie the two together.
 
 (defvar projectile-configure-cmd-map
   (make-hash-table :test 'equal)
@@ -11495,6 +12748,12 @@ Should be set via .dir-locals.el.")
 It takes precedence over the default command for the project type when set.
 Should be set via .dir-locals.el.")
 (put 'projectile-project-run-cmd 'safe-local-variable #'stringp)
+
+;;; Project tasks
+;;
+;; A project's named tasks, both the ones configured in `projectile-tasks'
+;; and the ones discovered from the build tool.  Running them lives in
+;; `;;; Tasks, and repeating what you ran last'.
 
 (defun projectile-tasks-safe-p (value)
   "Return non-nil if VALUE is a safe directory-local `projectile-tasks'.
@@ -11669,17 +12928,76 @@ duplicates dropped."
               (push name names))))))
     (nreverse names)))
 
+(defun projectile--just-modules (file)
+  "Return the modules the justfile FILE declares, as (NAME . PATH) pairs.
+PATH is the module's explicit source path, or nil when it has none."
+  (with-temp-buffer
+    (insert-file-contents file)
+    (goto-char (point-min))
+    (let ((case-fold-search nil)
+          modules)
+      ;; `mod NAME' or `mod? NAME', optionally followed by a quoted path
+      ;; and a comment.  Anchoring at the end of the line keeps a recipe
+      ;; called `mod' that takes a parameter from reading as a module.
+      (while (re-search-forward
+              (concat "^mod\\??[ \t]+\\([a-zA-Z_][a-zA-Z0-9_-]*\\)"
+                      "\\(?:[ \t]+\\(?:'\\([^'\n]*\\)'\\|\"\\([^\"\n]*\\)\"\\)\\)?"
+                      "[ \t]*\\(?:#.*\\)?$")
+              nil t)
+        (push (cons (match-string 1) (or (match-string 2) (match-string 3)))
+              modules))
+      (nreverse modules))))
+
+(defun projectile--just-module-file (directory name path)
+  "Return the source file of the just module NAME declared in DIRECTORY.
+PATH is the module's explicit path, or nil.  Like just itself, look for
+NAME.just, then for `mod.just' or a justfile in the NAME directory; an
+explicit PATH that names a directory is searched the same way."
+  (let* ((names (cons "mod.just" projectile--justfile-names))
+         (candidates
+          (if path
+              (let ((file (expand-file-name path directory)))
+                (if (file-directory-p file)
+                    (mapcar (lambda (name) (expand-file-name name file)) names)
+                  (list file)))
+            (cons (expand-file-name (concat name ".just") directory)
+                  (let ((module-directory (expand-file-name name directory)))
+                    (mapcar (lambda (name) (expand-file-name name module-directory))
+                            names))))))
+    (seq-find (lambda (file)
+                (and (file-readable-p file) (not (file-directory-p file))))
+              candidates)))
+
+(defun projectile--just-recipes (file &optional prefix seen)
+  "Return the recipes of the justfile FILE and of the modules it declares.
+The recipes of a module are qualified with its path the way just names
+them (`foo::build').  PREFIX is the module path of FILE itself, and SEEN
+lists the files already read, so a module that loops back is skipped."
+  (let ((seen (cons file seen))
+        (directory (file-name-directory file)))
+    (append
+     ;; A recipe starts in column zero, may be marked quiet with `@' and
+     ;; may take parameters.  The lookahead keeps `:=', which is an
+     ;; assignment, from reading as a recipe.
+     (mapcar (lambda (recipe) (concat prefix recipe))
+             (projectile--matches-in-file
+              file "^@?\\([a-zA-Z_][a-zA-Z0-9_-]*\\)[^:\n]*:\\(?:[^=\n]\\|$\\)"))
+     (mapcan (lambda (module)
+               (when-let* ((module-file (projectile--just-module-file
+                                         directory (car module) (cdr module)))
+                           ((not (member module-file seen))))
+                 (projectile--just-recipes module-file
+                                           (concat prefix (car module) "::")
+                                           seen)))
+             (projectile--just-modules file)))))
+
 (defun projectile-tasks-from-just (project-root)
-  "Return the recipes of the justfile in PROJECT-ROOT as tasks."
+  "Return the recipes of the justfile in PROJECT-ROOT as tasks.
+The recipes of the modules it declares with `mod' are included too,
+qualified with the module's name (`just:foo::build')."
   (when-let* ((file (projectile--first-task-file
                      project-root projectile--justfile-names)))
-    ;; A recipe starts in column zero, may be marked quiet with `@' and
-    ;; may take parameters.  The lookahead keeps `:=', which is an
-    ;; assignment, from reading as a recipe.
-    (projectile--tasks-named
-     (projectile--matches-in-file
-      file "^@?\\([a-zA-Z_][a-zA-Z0-9_-]*\\)[^:\n]*:\\(?:[^=\n]\\|$\\)")
-     "just" "just %s")))
+    (projectile--tasks-named (projectile--just-recipes file) "just" "just %s")))
 
 (defun projectile--taskfile-task-names (file)
   "Return the keys of the top-level `tasks:' mapping in the Taskfile FILE.
@@ -11902,6 +13220,12 @@ supplied via .dir-locals.el and finally the default configure command
 for a project of that type."
   (projectile--phase-command 'configure compile-dir))
 
+;;; Compilation buffers, and resolving a command
+;;
+;; Where a lifecycle command's output goes and what it's called, plus the
+;; per-phase readers that resolve which command to run.
+
+
 (defvar projectile--compilation-command-type nil
   "Lifecycle command type of the compilation being started, or nil.
 Bound by `projectile--run-project-cmd' for the duration of the call, so
@@ -11992,19 +13316,73 @@ via .dir-locals.el and finally the default run command for a project
 of that type."
   (projectile--phase-command 'run compile-dir))
 
+(defvar projectile--command-tasks-directory nil
+  "Directory whose tasks a command prompt suggests, when not the project root.
+Bound by the subproject commands to the subproject: its command runs
+there, so the root's Make targets are of no use to it.")
+
+(defun projectile--command-suggestions (command command-type root)
+  "Return commands worth offering at a prompt that starts out with COMMAND.
+
+COMMAND-TYPE is what the prompt is for - a lifecycle phase such as
+`compile' or `test', or anything else for a prompt that is not for one.
+The suggestions are the default command of the project's type for that
+phase, followed by the commands of the tasks of the project at ROOT
+\(see `projectile-project-tasks'), the tasks named after the phase
+first.  COMMAND itself is left out: it is in the prompt already.
+
+Only commands that are plain strings are suggested.  A type or a task
+whose command is a function is meant to be called when it is run - the
+CMake preset pickers ask a question - and not to fill in a prompt.
+
+Nothing is suggested for a remote ROOT, where discovering the tasks
+means reading several files over TRAMP before the prompt can show."
+  (unless (file-remote-p root)
+    (let* ((phase (and command-type (symbolp command-type) command-type))
+           (default (and phase
+                         (plist-get (alist-get (projectile-project-type)
+                                               projectile-project-types)
+                                    (intern (format "%s-command" phase)))))
+           (tasks (seq-filter (lambda (task) (stringp (cdr task)))
+                              (ignore-errors (projectile-project-tasks nil root))))
+           ;; a compile prompt is after the "build" task as much as after
+           ;; one called "compile"
+           (wanted (and phase
+                        (concat "\\(?:\\`\\|[^[:alnum:]]\\)"
+                                (if (eq phase 'compile)
+                                    "\\(?:build\\|compile\\)"
+                                  (regexp-quote (symbol-name phase)))
+                                "\\(?:[^[:alnum:]]\\|\\'\\)")))
+           (named (and wanted
+                       (seq-filter (lambda (task)
+                                     (string-match-p wanted (car task)))
+                                   tasks))))
+      (delete-dups
+       (remove command
+               (append (and (stringp default) (list default))
+                       (mapcar #'cdr named)
+                       (mapcar #'cdr tasks)))))))
+
 (defun projectile-read-command (prompt command &optional command-type)
   "Adapted from the function `compilation-read-command'.
 
 COMMAND-TYPE, when non-nil, selects the per-type command history
-\(see `projectile--get-command-history') as the minibuffer history."
-  (let ((compile-history
-         ;; fetch the command history for the current project
-         (ring-elements (projectile--get-command-history (projectile-acquire-root)
-                                                         command-type))))
+\(see `projectile--get-command-history') as the minibuffer history.
+
+\\`M-p' goes back through that history, and \\`M-n' forward through what
+the project itself suggests running (see
+`projectile--command-suggestions')."
+  (let* ((root (projectile-acquire-root))
+         (compile-history
+          ;; fetch the command history for the current project
+          (ring-elements (projectile--get-command-history root command-type))))
     (read-shell-command prompt command
                         (if (equal (car compile-history) command)
                             '(compile-history . 1)
-                          'compile-history))))
+                          'compile-history)
+                        (projectile--command-suggestions
+                         command command-type
+                         (or projectile--command-tasks-directory root)))))
 
 ;;; Subprojects
 ;;
@@ -12047,18 +13425,173 @@ See `projectile-subproject-markers'."
               (push file markers))))
         markers)))
 
-(defun projectile-project-subprojects (&optional project-root)
-  "Return the subprojects of the project at PROJECT-ROOT.
+(defcustom projectile-subproject-functions
+  '(projectile-subprojects-from-manifest
+    projectile-subprojects-from-scan)
+  "Functions consulted by `projectile-project-subprojects'.
 
-A subproject is a directory below the root that holds a project manifest
-of its own (see `projectile-subproject-markers').  The result is a sorted
-list of directory names relative to the root, each ending in a slash.
+Each is called with a project root and should return the project's
+subprojects as directory names relative to it, each ending in a slash.
+They are tried in order and the first non-empty answer wins - so the
+list runs from the most authoritative source to the most general, the
+way `projectile-project-root-functions' does.
 
-The project's own file listing is what gets scanned, so the ignore rules
-apply as usual - the manifest of a vendored dependency doesn't turn it
-into a subproject."
-  (let* ((root (or project-root (projectile-acquire-root)))
-         (markers (projectile--subproject-markers))
+The default asks the workspace manifest first and falls back to scanning
+for manifests.  Put `projectile-subprojects-from-scan' first to always
+scan, or add your own function for a workspace format Projectile cannot
+read."
+  :group 'projectile
+  :type '(repeat function)
+  :package-version '(projectile . "3.5.0"))
+
+(defun projectile--expand-member-globs (root patterns)
+  "Expand PATTERNS relative to ROOT into a list of relative directory names.
+PATTERNS are workspace member globs (`packages/*', `crates/core').  Only
+existing directories survive, and each comes back with a trailing slash.
+Negated patterns - pnpm allows a leading `!' - are dropped rather than
+subtracted, which can only leave the answer too generous, never too
+narrow."
+  (let ((default-directory root)
+        (dirs nil))
+    (dolist (pattern patterns)
+      (unless (string-prefix-p "!" pattern)
+        ;; Two arguments only: the third is REGEXP, not a dotfile flag, and
+        ;; passing it makes a glob be read as a regular expression.
+        (dolist (hit (file-expand-wildcards (directory-file-name pattern)))
+          (when (file-directory-p (expand-file-name hit root))
+            ;; Re-spell the hit relative to ROOT rather than keeping it as
+            ;; written.  A `go.work' says `./api', and the leading `./' would
+            ;; otherwise survive into a subproject name that matches none of
+            ;; the project's file paths - leaving find-file-in-subproject
+            ;; with nothing to offer.
+            (push (file-name-as-directory
+                   (file-relative-name (expand-file-name hit root) root))
+                  dirs)))))
+    (sort (delete-dups dirs) #'string<)))
+
+(defun projectile--workspace-member-patterns (root)
+  "Return ROOT's declared workspace member patterns, or nil.
+Reads the manifest of the workspace formats Projectile can parse
+statically - pnpm, npm/yarn/bun, Cargo and Go - and returns the raw
+globs.  Formats whose member list is computed rather than declared
+\(Gradle builds it in a Kotlin or Groovy program, Bazel in Starlark) have
+no answer here and fall through to scanning.
+
+The first manifest that declares members wins, not the first one that
+exists: a Cargo or Go workspace often keeps a plain package.json at its
+root for tooling, and that one declares nothing."
+  (let ((pnpm (expand-file-name "pnpm-workspace.yaml" root))
+        (npm (expand-file-name "package.json" root))
+        (cargo (expand-file-name "Cargo.toml" root))
+        (gowork (expand-file-name "go.work" root)))
+    (or (and (file-readable-p pnpm) (projectile--pnpm-workspace-patterns pnpm))
+        (and (file-readable-p npm) (projectile--npm-workspace-patterns npm))
+        (and (file-readable-p cargo) (projectile--cargo-workspace-patterns cargo))
+        (and (file-readable-p gowork) (projectile--go-work-patterns gowork)))))
+
+(defun projectile--file-contents (file)
+  "Return the contents of FILE as a string."
+  (with-temp-buffer
+    (insert-file-contents file)
+    (buffer-string)))
+
+(defun projectile--pnpm-workspace-patterns (file)
+  "Return the `packages:' entries of the pnpm workspace manifest FILE.
+A deliberately small YAML reader: it takes the list items under the
+top-level `packages:' key and stops at the next top-level key, which is
+all this file shape needs (`catalog:' and friends live alongside it)."
+  (let ((lines (split-string (projectile--file-contents file) "\n"))
+        (in-packages nil)
+        (patterns nil))
+    (dolist (line lines)
+      (cond
+       ((string-match "\\`packages:[[:space:]]*\\'" line)
+        (setq in-packages t))
+       ;; any other unindented, non-comment line ends the block
+       ((and in-packages (string-match-p "\\`[^[:space:]#-]" line))
+        (setq in-packages nil))
+       ((and in-packages
+             (string-match "\\`[[:space:]]*-[[:space:]]*['\"]?\\([^'\"#]+?\\)['\"]?[[:space:]]*\\'" line))
+        (push (match-string 1 line) patterns))))
+    (nreverse patterns)))
+
+(defun projectile--npm-workspace-patterns (file)
+  "Return the `workspaces' globs declared by the package.json at FILE.
+Both the plain array form and the `{\"packages\": [...]}' form yarn uses
+are understood."
+  (when (fboundp 'json-parse-string)
+    (let* ((json (ignore-errors
+                   (json-parse-string (projectile--file-contents file)
+                                      :object-type 'alist
+                                      :array-type 'list)))
+           (workspaces (alist-get 'workspaces json)))
+      (cond
+       ((and (listp workspaces) (stringp (car workspaces))) workspaces)
+       ((listp workspaces) (alist-get 'packages workspaces))))))
+
+(defun projectile--toml-string-array (text key)
+  "Return the strings of the TOML array assigned to KEY in TEXT, or nil.
+Comments are stripped first, so the `# Internal' notes Cargo manifests
+carry inside their member list don't end up in the result."
+  (when (string-match (concat "^[[:space:]]*" (regexp-quote key)
+                              "[[:space:]]*=[[:space:]]*\\[\\(\\(?:.\\|\n\\)*?\\)\\]")
+                      text)
+    (let ((body (replace-regexp-in-string "#[^\n]*" "" (match-string 1 text)))
+          (out nil)
+          (start 0))
+      (while (string-match "\"\\([^\"]*\\)\"" body start)
+        (push (match-string 1 body) out)
+        (setq start (match-end 0)))
+      (nreverse out))))
+
+(defun projectile--cargo-workspace-patterns (file)
+  "Return the `[workspace]' members declared by the Cargo manifest at FILE.
+`exclude' entries are removed, so a fuzzing crate the workspace keeps out
+of the build is not reported as a member."
+  (let* ((text (projectile--file-contents file))
+         (members (projectile--toml-string-array text "members"))
+         (excluded (projectile--toml-string-array text "exclude")))
+    (seq-remove (lambda (m) (member m excluded)) members)))
+
+(defun projectile--go-work-patterns (file)
+  "Return the module directories a Go workspace file FILE puts to use.
+Both the parenthesised `use (...)' block and single-line `use ./dir' are
+understood."
+  (let ((text (projectile--file-contents file))
+        (out nil))
+    (when (string-match "use[[:space:]]*(\\([^)]*\\))" text)
+      (dolist (line (split-string (match-string 1 text) "\n" t))
+        (let ((entry (string-trim (replace-regexp-in-string "//.*" "" line))))
+          (unless (string-empty-p entry) (push entry out)))))
+    (let ((start 0))
+      (while (string-match "^[[:space:]]*use[[:space:]]+\\([^(\n]+\\)$" text start)
+        (push (string-trim (match-string 1 text)) out)
+        (setq start (match-end 0))))
+    (nreverse out)))
+
+(defun projectile-subprojects-from-manifest (root)
+  "Return the subprojects ROOT's workspace manifest declares, or nil.
+
+The member list a workspace declares is the workspace's own answer to
+what its parts are, so it is preferred over looking for manifests: it
+leaves out the ones that are deliberately not members - test fixtures
+carrying a package.json, a scaffolding template, an excluded fuzzing
+crate - which scanning cannot tell apart from the real thing."
+  (when-let* ((patterns (projectile--workspace-member-patterns root)))
+    (projectile--expand-member-globs root patterns)))
+
+(defun projectile-subprojects-from-scan (root)
+  "Return the directories below ROOT that hold a project manifest.
+
+What counts as a manifest comes from `projectile-subproject-markers'.
+The file listing of ROOT is what gets scanned, so the ignore rules apply
+as usual - the manifest of a vendored dependency does not turn it into a
+subproject.
+
+This finds every manifest there is, which is the right answer when
+nothing declares the members and too generous when something does; see
+`projectile-subprojects-from-manifest'."
+  (let* ((markers (projectile--subproject-markers))
          (marker-set (make-hash-table :test 'equal))
          (dirs (make-hash-table :test 'equal)))
     (dolist (marker markers)
@@ -12073,6 +13606,61 @@ into a subproject."
         (when-let* ((dir (file-name-directory file)))
           (puthash dir t dirs))))
     (sort (hash-table-keys dirs) #'string<)))
+
+(defun projectile-project-subprojects (&optional project-root)
+  "Return the subprojects of the project at PROJECT-ROOT.
+
+A subproject is a part of a monorepo that has a project of its own - a
+crate, a package, a module.  The result is a sorted list of directory
+names relative to the root, each ending in a slash.
+
+Where the list comes from is `projectile-subproject-functions': by
+default the workspace manifest if there is one Projectile can read, and
+otherwise a scan for manifests."
+  (let ((root (or project-root (projectile-acquire-root))))
+    (run-hook-with-args-until-success 'projectile-subproject-functions root)))
+
+(defun projectile-subproject-type (&optional subproject-root)
+  "Return the project type of the subproject at SUBPROJECT-ROOT.
+
+Detection is rooted at the subproject instead of at the repository, so a
+crate inside a JavaScript monorepo comes back as `rust-cargo' rather than
+as one more `node' directory.  SUBPROJECT-ROOT defaults to the subproject
+containing the current file (see `projectile-subproject-root').
+
+This is what separates a subproject from a plain subdirectory: the
+repository stays the project - find-file, search and switching are still
+repository-wide - while the lifecycle commands under the `c m' prefix run
+the member's own build.  Promoting members to projects
+outright (by adding their manifests to
+`projectile-project-root-files-bottom-up') is the other way to get their
+commands right, at the cost of the repository no longer being a project."
+  (let* ((root (or subproject-root (projectile-subproject-root)))
+         ;; Resolve the repository's own type first, before the override is
+         ;; in force.
+         (repo-type (projectile-project-type))
+         (detected (let ((projectile--root-override root))
+                     (or (gethash root projectile-project-type-cache)
+                         (projectile-detect-project-type root root)))))
+    ;; A member of a JavaScript workspace holds a `package.json' and nothing
+    ;; else, so on its own it looks like a plain `node' project - and running
+    ;; `npm test' inside a pnpm or yarn workspace is worse than what the
+    ;; repository would have run.  The repository's type is the more specific
+    ;; one whenever both are identified by the same manifest, so keep it and
+    ;; only switch when the member is genuinely a different toolchain.
+    (if (projectile--same-manifest-type-p detected repo-type)
+        repo-type
+      detected)))
+
+(defun projectile--same-manifest-type-p (a b)
+  "Return non-nil when project types A and B are declared by the same manifest.
+Both `node' and `pnpm' are identified by `package.json', for instance, so
+one is a less specific reading of the other rather than a different kind
+of project."
+  (and a b
+       (let ((fa (projectile-project-type-attribute a 'project-file))
+             (fb (projectile-project-type-attribute b 'project-file)))
+         (and fa fb (equal fa fb)))))
 
 (defun projectile-subproject-root (&optional dir)
   "Find the root of the nearest subproject containing DIR.
@@ -12097,6 +13685,19 @@ if no subproject is found between DIR and the project root."
     (or result
         (user-error "No subproject found between current directory and project root"))))
 
+(defun projectile--subproject-containing (file subprojects project-root)
+  "Return the one of SUBPROJECTS that FILE is in, or nil.
+SUBPROJECTS are directories relative to PROJECT-ROOT, as
+`projectile-project-subprojects' returns them.  The innermost one wins
+when they nest."
+  (let ((relative (file-relative-name (file-truename file)
+                                      (expand-file-name project-root)))
+        innermost)
+    (dolist (subproject subprojects innermost)
+      (when (and (string-prefix-p subproject relative)
+                 (length> subproject (length innermost)))
+        (setq innermost subproject)))))
+
 ;;;###autoload
 (defun projectile-find-file-in-subproject ()
   "Jump to a file in one of the current project's subprojects.
@@ -12107,7 +13708,11 @@ that part of the repository."
          (subprojects (projectile-project-subprojects project-root)))
     (unless subprojects
       (user-error "No subprojects found in %s" project-root))
-    (let* ((subproject (projectile-completing-read "Subproject: " subprojects))
+    (let* ((subproject (projectile-completing-read
+                        "Subproject: " subprojects
+                        :default (projectile--subproject-containing
+                                  (or (buffer-file-name) default-directory)
+                                  subprojects project-root)))
            ;; Narrow the project's own listing rather than indexing the
            ;; subdirectory afresh: it's already there, and indexing the
            ;; subdirectory as if it were a project of its own would drop
@@ -12118,6 +13723,16 @@ that part of the repository."
                                              :caller 'projectile-read-file)))
       (find-file (expand-file-name file project-root))
       (run-hooks 'projectile-find-file-hook))))
+
+;;; Lifecycle commands
+;;
+;; Configure, compile, test, install, package and run: the six phases a
+;; project is driven through from Projectile.  Each resolves its command
+;; the same way (cache, then .dir-locals.el, then the project type's
+;; default), remembers what you ran, and hands it to `compile'.  The
+;; subproject variants at the end of the section are the same six, scoped
+;; to the part of a monorepo you're in.
+
 
 (defun projectile-compilation-dir (&optional base)
   "Retrieve the compilation directory for this project.
@@ -12321,7 +13936,7 @@ The command actually run is returned."
       (user-error "No %scommand configured for project type `%s'"
                   (or prompt-prefix "") (projectile-project-type)))
     (unless (file-directory-p default-directory)
-      (mkdir default-directory))
+      (make-directory default-directory t))
     ;; Substitute placeholders: %p -> project name
     (when (string-match-p "%p" command)
       (setq command (string-replace "%p" (projectile-project-name project-root) command)))
@@ -12329,26 +13944,28 @@ The command actually run is returned."
     command))
 
 (defcustom projectile-use-comint-mode nil
-  "Which lifecycle commands get an interactive output buffer.
+  "Which of the commands Projectile runs get an interactive output buffer.
 
-The lifecycle commands report through `compilation-mode', which is
-read-only.  For a command covered here Projectile uses `comint-mode'
-instead, so a build that asks a question, or a test runner that drops
-into a debugger, can be typed at.
+Projectile reports through `compilation-mode', which is read-only.  For a
+command covered here it uses `comint-mode' instead, so a build that asks a
+question, a test runner that drops into a debugger, or a task that wants a
+sudo password can be typed at.
 
-The value is nil (no command is interactive), t (all of them), or a
-list naming the ones that are - `configure', `compile', `test',
-`install', `package' and `run'."
+The value is nil (nothing is interactive), t (everything is), or a list
+naming what is - the lifecycle phases `configure', `compile', `test',
+`install', `package' and `run', and `task' for the named tasks run by
+`projectile-run-task'."
   :group 'projectile
-  :type '(choice (const :tag "No command" nil)
-                 (const :tag "Every command" t)
+  :type '(choice (const :tag "Nothing" nil)
+                 (const :tag "Everything" t)
                  (set :tag "Selected commands"
                       (const :tag "Configure" configure)
                       (const :tag "Compile" compile)
                       (const :tag "Test" test)
                       (const :tag "Install" install)
                       (const :tag "Package" package)
-                      (const :tag "Run" run)))
+                      (const :tag "Run" run)
+                      (const :tag "Tasks" task)))
   :package-version '(projectile . "3.4.0"))
 
 ;; Remove in 4.0, this block and the fallback in
@@ -12382,13 +13999,19 @@ list naming the ones that are - `configure', `compile', `test',
 
 (defun projectile-use-comint-mode-p (phase)
   "Return non-nil when PHASE's output buffer should be interactive.
-PHASE is a lifecycle phase symbol such as `compile'.  Reads
-`projectile-use-comint-mode', falling back to the obsolete per-phase
-option it replaced for a configuration that still sets one."
-  (or (eq projectile-use-comint-mode t)
-      (memq phase projectile-use-comint-mode)
-      (when-let* ((var (alist-get phase projectile--obsolete-comint-vars)))
-        (symbol-value var))))
+PHASE is a lifecycle phase symbol such as `compile', or `task' for the
+named tasks - which run through the same machinery and are covered by the
+same option (see issue #2156).  Reads `projectile-use-comint-mode',
+falling back to the obsolete per-phase option it replaced for a
+configuration that still sets one; the tasks never had one of those."
+  ;; Normalized to a boolean: `memq' would otherwise hand the caller the
+  ;; tail of the option's list, which then travels all the way into
+  ;; `compile' as its COMINT argument.
+  (and (or (eq projectile-use-comint-mode t)
+           (memq phase projectile-use-comint-mode)
+           (when-let* ((var (alist-get phase projectile--obsolete-comint-vars)))
+             (symbol-value var)))
+       t))
 
 (defun projectile--phase-command-dynamic-p (phase)
   "Non-nil when PHASE's command comes from a function for the current project.
@@ -12468,12 +14091,50 @@ with a prefix ARG."
   (interactive "P")
   (projectile--run-lifecycle-phase 'test arg))
 
+;;;###autoload
+(defun projectile-install-project (arg)
+  "Run project install command.
+
+Normally you'll be prompted for a compilation command, unless
+variable `compilation-read-command'.  You can force the prompt
+with a prefix ARG."
+  (interactive "P")
+  (projectile--run-lifecycle-phase 'install arg))
+
+;;;###autoload
+(defun projectile-package-project (arg)
+  "Run project package command.
+
+Normally you'll be prompted for a compilation command, unless
+variable `compilation-read-command'.  You can force the prompt
+with a prefix ARG."
+  (interactive "P")
+  (projectile--run-lifecycle-phase 'package arg))
+
+;;;###autoload
+(defun projectile-run-project (arg)
+  "Run project run command.
+
+Normally you'll be prompted for a compilation command, unless
+variable `compilation-read-command'.  You can force the prompt
+with a prefix ARG."
+  (interactive "P")
+  (projectile--run-lifecycle-phase 'run arg))
+
 (defun projectile--run-subproject-phase (phase show-prompt)
   "Run lifecycle PHASE in the nearest subproject of the current file.
 SHOW-PROMPT is as in `projectile--run-lifecycle-phase', which does the
 actual work - the subproject is just the directory the phase resolves
 its compilation directory against."
-  (projectile--run-lifecycle-phase phase show-prompt (projectile-subproject-root)))
+  (let* ((subproject (projectile-subproject-root))
+         ;; `projectile--phase-command' falls back to the default command
+         ;; for `(projectile-project-type)'; bind it to the member's own
+         ;; type so a Rust crate in a JavaScript repo runs `cargo test'
+         ;; rather than the repository's `npm test'.  The dir-local
+         ;; override and the per-directory command cache still win over it.
+         (projectile-project-type (projectile-subproject-type subproject))
+         (projectile--command-tasks-directory subproject))
+    (projectile--run-lifecycle-phase phase show-prompt subproject)))
 
 (defmacro projectile--define-subproject-commands (&rest phases)
   "Define a subproject variant of the lifecycle command of each of PHASES.
@@ -12507,6 +14168,14 @@ Normally you will be prompted for the command, unless variable
 ;;;###autoload (autoload 'projectile-package-subproject "projectile" nil t)
 ;;;###autoload (autoload 'projectile-run-subproject "projectile" nil t)
 (projectile--define-subproject-commands configure compile test install package run)
+
+;;; Running the test at point
+;;
+;; Run just the test the cursor is in, rather than the whole suite.  A rule
+;; per major mode says how to recognise a test in that language's syntax
+;; tree and how to name it on the command line; `projectile-test-at-point-rules'
+;; ties them together and is where a language gets added.
+
 
 (defun projectile-test-at-point-python-name (node)
   "Return the test name for the Python `function_definition' NODE.
@@ -12845,6 +14514,28 @@ enclosing node whose type is in RULE's `:node-types', call the rule's
       (setq node (treesit-node-parent node)))
     name))
 
+(defun projectile--test-at-point-file-name (file dir)
+  "Return FILE spelled relative to DIR for a test-at-point command.
+
+Prefer the name as spelled.  A file under a symlinked subdirectory of
+the project resolves to somewhere outside it, so running it through
+`file-truename' would produce a `../..' path for a file that is really
+sitting right there.
+
+The spelled name is the wrong one in the mirror-image case: the project
+itself reached through a symlink that `projectile-compilation-dir' has
+already resolved.  Then the two spellings disagree about the root, the
+relative name climbs out of the project, and the test runner is handed a
+path it rejects - which is what every project under /tmp looks like on
+macOS.  Fall back to resolving both, and keep that only if it does stay
+inside DIR."
+  (let ((spelled (file-relative-name file dir)))
+    (if (not (string-prefix-p ".." spelled))
+        spelled
+      (let ((resolved (file-relative-name (file-truename file)
+                                          (file-truename dir))))
+        (if (string-prefix-p ".." resolved) spelled resolved)))))
+
 ;;;###autoload
 (defun projectile-run-test-at-point (arg)
   "Run the test around point, if any.
@@ -12873,13 +14564,11 @@ a prefix ARG you can edit the command before it's run."
     (let ((test-name (projectile--test-at-point-name rule)))
       (unless test-name
         (user-error "No test found at point"))
-      ;; The command runs in the compilation directory, so the file
-      ;; name is made relative to it as spelled - not through
-      ;; `file-truename', which would escape the project for a file
-      ;; under a symlinked subdirectory and yield a useless `../..' path.
+      ;; The command runs in the compilation directory, so the file name
+      ;; is made relative to it.
       (let ((command (funcall (plist-get rule :command-fn)
                               test-name
-                              (file-relative-name
+                              (projectile--test-at-point-file-name
                                buffer-file-name
                                (projectile-compilation-dir))))
             ;; The command was derived from the test at point, so the
@@ -12897,35 +14586,13 @@ a prefix ARG you can edit the command before it's run."
                                      :save-buffers t
                                      :use-comint-mode (projectile-use-comint-mode-p 'test))))))
 
-;;;###autoload
-(defun projectile-install-project (arg)
-  "Run project install command.
+;;; Tasks, and repeating what you ran last
+;;
+;; Tasks are the commands a project's own tooling defines - npm scripts,
+;; rake tasks, a Makefile's targets - discovered rather than configured.
+;; `projectile-repeat-last-command' sits here too: it re-runs the last
+;; command of any kind, lifecycle phase or task alike.
 
-Normally you'll be prompted for a compilation command, unless
-variable `compilation-read-command'.  You can force the prompt
-with a prefix ARG."
-  (interactive "P")
-  (projectile--run-lifecycle-phase 'install arg))
-
-;;;###autoload
-(defun projectile-package-project (arg)
-  "Run project package command.
-
-Normally you'll be prompted for a compilation command, unless
-variable `compilation-read-command'.  You can force the prompt
-with a prefix ARG."
-  (interactive "P")
-  (projectile--run-lifecycle-phase 'package arg))
-
-;;;###autoload
-(defun projectile-run-project (arg)
-  "Run project run command.
-
-Normally you'll be prompted for a compilation command, unless
-variable `compilation-read-command'.  You can force the prompt
-with a prefix ARG."
-  (interactive "P")
-  (projectile--run-lifecycle-phase 'run arg))
 
 ;;;###autoload
 (defun projectile-repeat-last-command (show-prompt)
@@ -13010,6 +14677,7 @@ the `%p' placeholder still intact."
                                  (concat "<" (projectile-project-name project-root) ">")))))
       (projectile--run-project-cmd command nil
                                    :save-buffers t
+                                   :use-comint-mode (projectile-use-comint-mode-p 'task)
                                    :buffer-name-function (lambda (_mode) buffer-name)))
     ;; `command-map' is nil above, so `projectile--run-project-cmd' records
     ;; nothing; record the command - before `%p' expansion, like the other
@@ -13041,10 +14709,16 @@ compilation buffer named after the task."
   (interactive "P")
   ;; Establish we're in a project before prompting, so the task menu
   ;; doesn't pop up (with globally-defined tasks) outside one.
-  (let ((tasks (projectile-project-tasks nil (projectile-acquire-root))))
+  (let* ((project-root (projectile-acquire-root))
+         (tasks (projectile-project-tasks nil project-root)))
     (unless tasks
       (user-error "No tasks defined for the current project"))
-    (let* ((task-name (projectile-completing-read "Run task: " (mapcar #'car tasks)))
+    (let* ((last-task (car (gethash project-root projectile-last-task-map)))
+           (task-name (projectile-completing-read
+                       "Run task: " (mapcar #'car tasks)
+                       :category nil
+                       ;; a task that has since been removed is no default
+                       :default (car (assoc last-task tasks))))
            (task (assoc task-name tasks)))
       (unless task
         (user-error "No task named `%s' in the current project" task-name))
@@ -13093,6 +14767,13 @@ directories."
                   dirs)
               compilation-search-path)))
       (apply orig-fun `(,marker ,filename ,directory ,@formats)))))
+
+;;; Known projects, and switching between them
+;;
+;; The list of projects Projectile has seen, how it's kept (loaded, merged
+;; between Emacsen, pruned of directories that have gone away) and the
+;; commands that move you from one to another.
+
 
 (defun projectile-open-projects ()
   "Return a list of all open projects.
@@ -13144,16 +14825,14 @@ if `projectile-auto-cleanup-known-projects' or
 (defun projectile-relevant-known-projects ()
   "Return a list of known projects.
 
-Projects matched by `projectile-ignored-projects' or
+Projects matched by `projectile-ignored-projects',
+`projectile-ignored-project-regexps' or
 `projectile-ignored-project-function' are excluded, even if they were
 added to the known projects before being ignored (see #1663).
 
 It factors the value of `projectile-current-project-on-switch'."
-  (let ((known-projects (projectile-known-projects)))
-    ;; Only filter when there's actually some ignore configuration, so the
-    ;; common case doesn't pay for a `file-truename' per known project.
-    (when (or projectile-ignored-projects projectile-ignored-project-function)
-      (setq known-projects (seq-remove #'projectile-ignored-project-p known-projects)))
+  (let ((known-projects (projectile--remove-ignored-projects
+                         (projectile-known-projects))))
     (pcase projectile-current-project-on-switch
       ('remove (projectile--remove-current-project known-projects))
       ('move-to-end (projectile--move-current-project-to-end known-projects))
@@ -13358,7 +15037,11 @@ This command will first prompt for the directory the file is in."
         ;; target directory is in a project
         (let ((file (projectile-completing-read "Find file: "
                                                 (projectile-dir-files directory)
-                                                :caller 'projectile-read-file)))
+                                                :caller 'projectile-read-file
+                                                ;; relative to DIRECTORY, which
+                                                ;; need not be the project root
+                                                ;; `project-file' implies
+                                                :category 'file)))
           (find-file (expand-file-name file directory))
           (run-hooks 'projectile-find-file-hook))
       ;; target directory is not in a project
@@ -13366,20 +15049,16 @@ This command will first prompt for the directory the file is in."
 
 (defun projectile-all-project-files ()
   "Get a list of all files in all projects."
-  (mapcan
-   (lambda (project)
-     (when (file-exists-p project)
-       (mapcar (lambda (file)
-                 (expand-file-name file project))
-               (projectile-project-files project))))
-   projectile-known-projects))
+  (projectile-project-group-files (projectile-known-projects)))
 
 ;;;###autoload
 (defun projectile-find-file-in-known-projects ()
-  "Jump to a file in any of the known projects."
+  "Jump to a file in any of the known projects.
+This is `projectile-find-file-in-projects' over every project you have
+ever visited."
   (interactive)
-  (find-file (projectile-completing-read "Find file in projects: " (projectile-all-project-files)
-                                         :caller 'projectile-read-file)))
+  (projectile-find-file-in-projects (projectile-known-projects)
+                                    "Find file in projects: "))
 
 (defun projectile-keep-project-p (project)
   "Determine whether we should cleanup (remove) PROJECT or not.
@@ -13481,7 +15160,7 @@ projects removed."
 (defun projectile-remove-known-project (&optional project)
   "Remove PROJECT from the list of known projects."
   (interactive (list (projectile-completing-read
-                      "Remove from known projects: " projectile-known-projects
+                      "Remove from known projects: " (projectile-known-projects)
                       :action 'projectile-remove-known-project
                       :category 'projectile-project
                       :caller 'projectile-read-project)))
@@ -13513,6 +15192,20 @@ lookup (see `projectile-ignored-project-p')."
             (if (file-remote-p project) project (file-truename project)))
           projectile-ignored-projects))
 
+(defun projectile--remove-ignored-projects (projects)
+  "Return PROJECTS without the ones `projectile-ignored-project-p' matches.
+Nothing is checked when there is no ignore configuration to apply, so the
+common case does not pay for a `file-truename' per project."
+  (if (or projectile-ignored-projects
+          projectile-ignored-project-regexps
+          projectile-ignored-project-function)
+      ;; resolve the ignore list once, not once per project
+      (let ((ignored (projectile-ignored-projects)))
+        (seq-remove (lambda (project)
+                      (projectile--ignored-project-p project ignored))
+                    projects))
+    projects))
+
 (defun projectile-ignored-project-p (project-root)
   "Return t if PROJECT-ROOT should not be added to `projectile-known-projects'.
 
@@ -13520,19 +15213,38 @@ For remote (TRAMP) paths the symlink-resolution step is skipped:
 `file-truename' would round-trip to the remote, and matching against
 `projectile-ignored-projects' for a remote project is uncommon enough
 that requiring exact paths is acceptable.  Local behavior is unchanged."
+  (projectile--ignored-project-p project-root (projectile-ignored-projects)))
+
+(defun projectile--ignored-project-p (project-root ignored)
+  "Return non-nil if PROJECT-ROOT is ignored, given the IGNORED projects.
+IGNORED is what the function `projectile-ignored-projects' returns; a
+caller checking many projects passes it in, because building it resolves
+the symlinks of every entry of the option."
   (let ((project-root (if (file-remote-p project-root)
                           project-root
                         (file-truename project-root))))
-    (or (member project-root (projectile-ignored-projects))
-        (seq-some (lambda (pattern) (string-match-p pattern project-root))
-                  projectile-ignored-project-patterns)
+    (or (member project-root ignored)
+        (seq-some (lambda (regexp) (string-match-p regexp project-root))
+                  projectile-ignored-project-regexps)
         (and (functionp projectile-ignored-project-function)
              (funcall projectile-ignored-project-function project-root)))))
+
+(defun projectile--read-project-to-add (prompt)
+  "Read the directory of a project to add to the known ones, with PROMPT.
+In a project that is not a known one yet the prompt starts at its root
+instead of wherever in it the current buffer happens to be: that root is
+what is about to be added more often than not."
+  (read-directory-name
+   prompt
+   (when-let* ((root (projectile-project-root))
+               ((not (member (projectile--known-project-root root)
+                             projectile-known-projects))))
+     root)))
 
 ;;;###autoload
 (defun projectile-add-known-project (project-root)
   "Add PROJECT-ROOT to the list of known projects."
-  (interactive (list (read-directory-name "Add to known projects: ")))
+  (interactive (list (projectile--read-project-to-add "Add to known projects: ")))
   (unless (projectile-ignored-project-p project-root)
     (push (projectile--known-project-root project-root) projectile-known-projects)
     (setq projectile-known-projects (seq-uniq projectile-known-projects))
@@ -13543,7 +15255,8 @@ that requiring exact paths is acceptable.  Local behavior is unchanged."
   "Add PROJECT-ROOT to the list of known projects and switch to it.
 This combines `projectile-add-known-project' and
 `projectile-switch-project-by-name' into a single command."
-  (interactive (list (read-directory-name "Add and switch to project: ")))
+  (interactive (list (projectile--read-project-to-add
+                      "Add and switch to project: ")))
   (projectile-add-known-project project-root)
   (projectile-switch-project-by-name (file-name-as-directory project-root)))
 
@@ -13564,6 +15277,11 @@ built up over years to a stray byte is worse than being told about it."
           (and (sequencep projectile-known-projects)
                (copy-sequence projectile-known-projects)))))
 
+(defun projectile--known-projects-file-mtime ()
+  "Return the modification time of the known projects file, or nil."
+  (file-attribute-modification-time
+   (file-attributes projectile-known-projects-file)))
+
 (defun projectile-save-known-projects ()
   "Save PROJECTILE-KNOWN-PROJECTS to PROJECTILE-KNOWN-PROJECTS-FILE.
 Text properties are stripped on the way out: a propertized string
@@ -13582,7 +15300,9 @@ the first place (see issue #1927)."
                         projectile-known-projects-file)
   (setq projectile-known-projects-on-file
         (and (sequencep projectile-known-projects)
-             (copy-sequence projectile-known-projects))))
+             (copy-sequence projectile-known-projects))
+        projectile--known-projects-file-mtime
+        (projectile--known-projects-file-mtime)))
 
 (defun projectile--quarantine-known-projects-file ()
   "Move an unreadable known projects file aside and say so.
@@ -13623,7 +15343,21 @@ known projects with it (see issue #1927)."
   "Merge any change from `projectile-known-projects-file' and save to disk.
 
 This enables multiple Emacs processes to make changes without
-overwriting each other's changes."
+overwriting each other's changes.
+
+Nothing is read or written when there is nothing to merge: the list is
+what was last saved, and the file is as this Emacs last left it.  That
+is the state after every file visited in a project but the first, each
+of which asks for its project to be added again."
+  (unless (and projectile--known-projects-file-mtime
+               (equal projectile-known-projects
+                      projectile-known-projects-on-file)
+               (equal projectile--known-projects-file-mtime
+                      (projectile--known-projects-file-mtime)))
+    (projectile--merge-known-projects)))
+
+(defun projectile--merge-known-projects ()
+  "Merge the known projects file into the list in memory, and save it."
   (let* ((known-now projectile-known-projects)
          (known-on-file-raw (projectile--read-known-projects-file))
          (unreadable (eq known-on-file-raw 'unreadable))
@@ -14018,8 +15752,9 @@ there\\='s nothing there to switch to."
 
 Git registers them itself, so this finds worktrees that have never been
 visited in this Emacs session - which the known projects can't do."
-  (when-let* (((eq (projectile-project-vcs root) 'git))
+  (when-let* (;; first, so that a remote project costs no TRAMP round trip
               ((not (file-remote-p root)))
+              ((eq (projectile-project-vcs root) 'git))
               ;; Only a checkout's own top level has worktrees.  ROOT can
               ;; just as well be a directory *inside* one - a project marked
               ;; out by its own `.projectile' in a corner of a bigger
@@ -14277,7 +16012,13 @@ Each is called with a project root and should return a list of project
 directories related to it.  They're consulted in order and their results
 concatenated, so the most trustworthy signal should come first; a project
 found by more than one is offered once, in the position the first
-function to report it put it."
+function to report it put it.
+
+Adding your own is the intended way to teach Projectile a grouping it
+can't infer - a workspace manifest, say.  Note that
+`projectile-sibling-max-group-share' is applied inside the two built-in
+inferred signals rather than to this list, so a function you add is never
+capped: it is trusted the way a configured group is."
   :group 'projectile
   :type '(repeat function)
   :package-version '(projectile . "3.4.0"))
@@ -14297,14 +16038,7 @@ filtering, instead of each of them paying for both.")
 (defun projectile--sibling-candidate-projects ()
   "Return the known projects a sibling signal may draw on."
   (or projectile--sibling-project-pool
-      (let ((projects (projectile-known-projects)))
-        ;; Only filter when there's ignore configuration to apply, so the
-        ;; common case doesn't pay for a `file-truename' per known project.
-        (if (or projectile-ignored-projects
-                projectile-ignored-project-patterns
-                projectile-ignored-project-function)
-            (seq-remove #'projectile-ignored-project-p projects)
-          projects))))
+      (projectile--remove-ignored-projects (projectile-known-projects))))
 
 (defun projectile--siblings-by-key (root key-function)
   "Return the known projects KEY-FUNCTION gives the same answer for as ROOT.
@@ -14430,6 +16164,189 @@ switch.  With a prefix ARG invokes `projectile-dispatch' instead."
      :action (lambda (project)
                (projectile-switch-project-by-name project arg))
      :category 'projectile-project)))
+
+
+;;; Commands over a group of projects
+;;
+;; Everything above works on the project you're in.  These two work on a set
+;; of projects handed to them, because those are the two questions a group
+;; actually raises: which of them was that file in, and which of them mention
+;; this string.
+;;
+;; They're plain functions taking the list, so a command for a new kind of
+;; group is a two-line wrapper.  The known-projects and sibling commands are
+;; exactly that, and so is anything you write yourself.
+
+(defun projectile--common-parent (directories)
+  "Return the innermost directory containing every one of DIRECTORIES.
+
+Nil when they share no ancestor at all: a group mixing local and remote
+\(TRAMP) projects has none, and neither do two remote projects on
+different hosts.  Nil for an empty DIRECTORIES too."
+  (when directories
+    (let ((parent (file-name-as-directory (expand-file-name (car directories)))))
+      (dolist (dir (cdr directories) parent)
+        (let ((other (file-name-as-directory (expand-file-name dir))))
+          (while (and parent (not (string-prefix-p parent other)))
+            ;; climb until PARENT contains OTHER too, giving up at the root
+            (let ((up (file-name-directory (directory-file-name parent))))
+              (setq parent (unless (equal up parent) up)))))))))
+
+(defun projectile--project-group (projects what)
+  "Return the members of PROJECTS that are still on disk.
+WHAT names the kind of group in the error signalled when none are."
+  (or (seq-filter #'projectile--directory-p projects)
+      (user-error "No %s to search" what)))
+
+(defun projectile-project-group-files (projects)
+  "Return every file in PROJECTS, as absolute paths.
+
+Projects that no longer exist are skipped rather than erroring: a group
+can name a directory that has since been moved away.  The result is
+de-duplicated, since two members of a group can nest."
+  (delete-dups
+   (mapcan
+    (lambda (project)
+      (mapcar (lambda (file) (expand-file-name file project))
+              (projectile-project-files project)))
+    (seq-filter #'projectile--directory-p projects))))
+
+;;;###autoload
+(defun projectile-find-file-in-projects (projects &optional prompt)
+  "Jump to a file in any of PROJECTS.
+PROMPT overrides the completion prompt."
+  (find-file (projectile-completing-read
+              (or prompt "Find file in projects: ")
+              (projectile-project-group-files
+               (projectile--project-group projects "projects"))
+              :caller 'projectile-read-file
+              ;; absolute paths, not names relative to one project
+              :category 'file)))
+
+;;;###autoload
+(defun projectile-search-in-projects (projects &optional literal prompt)
+  "Search PROJECTS for a term and review the matches read-only.
+LITERAL non-nil searches for a literal string, otherwise the term is an
+Emacs regexp.  PROMPT overrides the label the term is read with.
+
+This is `projectile-search-review' widened to a group, and that command
+is the single-project case of it: matches from every project land in one
+`*projectile-search*' buffer, grouped by file and named relative to the
+innermost directory containing the group, so each one is labelled with
+the project it came from.  Everything that buffer does - filtering,
+re-search, the hand-off to the replace reviewer - then covers the whole
+group.
+
+Each member of the group is filtered by its own ignore rules, wherever
+you happen to be sitting, and a literal search runs `rg' over each of
+them in turn when ripgrep is available."
+  (let* ((projects (projectile--project-group projects "projects"))
+         (term (projectile--read-search-string-with-default
+                (or prompt (format "Search %d project%s%s for"
+                                   (length projects)
+                                   (if (cdr projects) "s" "")
+                                   (if literal "" " regexp")))
+                projects))
+         (regexp (if literal (regexp-quote term) term))
+         (case-fold case-fold-search)
+         (candidates (lambda ()
+                       (projectile-replace--candidates
+                        term literal case-fold projects))))
+    (projectile-replace--open
+     #'projectile-search-mode projectile-search-buffer-name
+     (or (projectile--common-parent projects) "/")
+     term regexp nil literal case-fold candidates
+     (projectile-prepend-project-name (format "No matches for %s" term))
+     projectile-search-whole-word nil projects)))
+
+(defun projectile-project-group-buffers (projects)
+  "Return the live buffers belonging to any of PROJECTS.
+De-duplicated, since two members of a group can nest and a buffer under
+both would otherwise be offered twice."
+  (delete-dups (mapcan #'projectile-project-buffers projects)))
+
+;;;###autoload
+(defun projectile-switch-to-buffer-in-projects (projects &optional prompt)
+  "Switch to a buffer belonging to any of PROJECTS.
+PROMPT overrides the completion prompt.  The current buffer is left out
+of the choices, as `projectile-switch-to-buffer' does."
+  (switch-to-buffer
+   (projectile-completing-read
+    (or prompt "Switch to buffer: ")
+    (delete (buffer-name (current-buffer))
+            (mapcar #'buffer-name (projectile-project-group-buffers projects)))
+    :category 'buffer
+    :caller 'projectile-read-buffer)))
+
+(defun projectile--sibling-group ()
+  "Return the projects to treat as a group with the current one.
+
+That is `projectile-sibling-projects', which includes the project you are
+in - unlike switching, working across a family of projects is something
+you want the project at hand to be part of - minus any member that has
+been moved away, so a prompt never counts projects it cannot search."
+  (let ((root (projectile-acquire-root)))
+    (or (seq-filter #'projectile--directory-p (projectile-sibling-projects root))
+        (user-error "No projects related to %s found - see `projectile-project-groups'"
+                    (projectile-project-name root)))))
+
+;;;###autoload
+(defun projectile-find-file-in-sibling-projects ()
+  "Jump to a file in the current project or any related to it.
+Related is what `projectile-switch-sibling-project' means by it."
+  (interactive)
+  (projectile-find-file-in-projects (projectile--sibling-group)
+                                    "Find file in sibling projects: "))
+
+;;;###autoload
+(defun projectile-search-in-sibling-projects (&optional regexp)
+  "Search the current project and the ones related to it, reviewing the matches.
+
+Related is what `projectile-switch-sibling-project' means by it.  With a
+prefix argument REGEXP the search term is an Emacs regexp rather than a
+literal string."
+  (interactive "P")
+  (let ((siblings (projectile--sibling-group)))
+    (projectile-search-in-projects
+     siblings (not regexp)
+     (format "Search %d sibling project%s%s for"
+             (length siblings) (if (cdr siblings) "s" "")
+             (if regexp " regexp" "")))))
+
+;;;###autoload
+(defun projectile-switch-to-buffer-in-sibling-projects ()
+  "Switch to a buffer of the current project or of one related to it.
+Related is what `projectile-switch-sibling-project' means by it."
+  (interactive)
+  (projectile-switch-to-buffer-in-projects
+   (projectile--sibling-group) "Switch to sibling buffer: "))
+
+;;;###autoload
+(defun projectile-multi-occur-in-projects (projects &optional nlines)
+  "Do a `multi-occur' in the buffers of any of PROJECTS.
+NLINES is the number of context lines `multi-occur' shows.
+
+Note this searches the buffers you have open, not the projects on disk -
+`projectile-search-in-projects' is the one that reads files."
+  (multi-occur (projectile-project-group-buffers projects)
+               (car (occur-read-primary-args))
+               nlines))
+
+;;;###autoload
+(defun projectile-multi-occur-in-sibling-projects (&optional nlines)
+  "Do a `multi-occur' in the buffers of the current project and related ones.
+Related is what `projectile-switch-sibling-project' means by it.  With a
+prefix argument, show NLINES of context."
+  (interactive "P")
+  (projectile-multi-occur-in-projects (projectile--sibling-group) nlines))
+
+;;;###autoload
+(defun projectile-todos-in-sibling-projects ()
+  "Collect TODO-style annotations across the current project and related ones.
+Related is what `projectile-switch-sibling-project' means by it.  See
+`projectile-todos' for what counts as an annotation."
+  (interactive)
+  (projectile-todos-in-projects (projectile--sibling-group)))
 
 
 ;;; Project bookmarks
@@ -15518,7 +17435,10 @@ it in."
                          (const :tag "Lifecycle commands" commands)))
   :package-version '(projectile . "3.3.0"))
 
-(defcustom projectile-dashboard-recent-files 10
+(define-obsolete-variable-alias 'projectile-dashboard-recent-files
+  'projectile-dashboard-max-recent-files "3.5.0")
+
+(defcustom projectile-dashboard-max-recent-files 10
   "How many recently visited files `projectile-dashboard' lists.
 The files are ranked by frecency, so this is the length of the \"what
 was I working on\" list, not a history limit - that's
@@ -15541,122 +17461,7 @@ Used by the buffer's `revert-buffer' to regenerate it.")
   "Return non-nil when SECTION is enabled in `projectile-dashboard-sections'."
   (memq section projectile-dashboard-sections))
 
-
 ;;;; Dashboard data collection
-
-(defun projectile--git (root &rest args)
-  "Run git with ARGS in ROOT and return its output, or nil when it fails.
-No shell is involved, and the call would go through TRAMP for a remote
-ROOT - which is why the callers make sure never to reach here with one.
-
-`--no-optional-locks' keeps a dashboard opened on project switch from
-taking the index lock and rewriting the index behind the user's back."
-  (let ((default-directory root))
-    (with-temp-buffer
-      (when (eql 0 (ignore-errors
-                     (apply #'process-file "git" nil '(t nil) nil
-                            "--no-optional-locks" args)))
-        (buffer-string)))))
-
-(defun projectile--git-toplevel (root)
-  "Return the toplevel of the git repository containing ROOT, or nil."
-  (when-let* ((top (projectile--git root "rev-parse" "--show-toplevel")))
-    (file-name-as-directory (file-truename (string-trim top)))))
-
-(defun projectile--git-relativize (paths root toplevel)
-  "Return PATHS, given relative to TOPLEVEL, relative to ROOT instead.
-Git reports porcelain and diff paths relative to the repository root
-regardless of where it was run, so a project sitting below that root
-needs them translated - and anything outside the project dropped."
-  (if (equal (file-truename root) toplevel)
-      paths
-    (delq nil
-          (mapcar (lambda (path)
-                    (let ((absolute (expand-file-name path toplevel))
-                          (root (file-truename root)))
-                      (when (string-prefix-p root absolute)
-                        (file-relative-name absolute root))))
-                  paths))))
-
-(defun projectile--git-status-changed-files (root)
-  "Return the paths git reports as changed in ROOT\\='s working tree.
-Covers staged, unstaged and untracked files, as repository-relative
-paths.  A rename occupies two NUL-separated fields - the new name and
-then the old one - so those are consumed in step rather than the old
-name being mistaken for another changed file."
-  (when-let* ((output (projectile--git root "status" "--porcelain" "-z"
-                                       "--untracked-files=all")))
-    (let ((records (split-string output "\0" t))
-          files)
-      (while records
-        (let ((record (pop records)))
-          ;; "XY PATH", with X and Y the index and worktree status codes.
-          (when (> (length record) 3)
-            (let ((status (substring record 0 2))
-                  (path (substring record 3)))
-              (push path files)
-              ;; A rename or copy carries the source path in the next field.
-              (when (string-match-p "[RC]" status)
-                (pop records))))))
-      (nreverse files))))
-
-(defun projectile-git-changed-files (root &optional base)
-  "Return the files changed in the project at ROOT, relative to it.
-
-Without BASE that is the working tree: everything staged, unstaged or
-untracked.  With BASE - a branch, tag or any other revision - it is
-everything that differs from it, plus the files not yet tracked at all,
-which is what \"show me what this branch changed\" usually means.
-
-Only git is supported; any other version control system returns nil."
-  (when (eq (projectile-project-vcs root) 'git)
-    (when-let* ((toplevel (projectile--git-toplevel root)))
-      (let ((paths
-             (if base
-                 (append
-                  (when-let* ((diff (projectile--git root "diff" "--name-only"
-                                                     "-z" base)))
-                    (split-string diff "\0" t))
-                  (when-let* ((new (projectile--git root "ls-files" "-z"
-                                                    "--others" "--exclude-standard")))
-                    (split-string new "\0" t)))
-               (projectile--git-status-changed-files root))))
-        (seq-uniq (projectile--git-relativize paths root toplevel))))))
-
-(defun projectile--read-git-ref (root)
-  "Read a git revision to compare against, completing over ROOT\\='s branches."
-  (let ((branches (when-let* ((output (projectile--git
-                                       root "for-each-ref" "--format=%(refname:short)"
-                                       "refs/heads" "refs/remotes")))
-                    (split-string output "\n" t))))
-    (completing-read "Compare against: " branches nil nil nil nil
-                     (car (member "main" branches)))))
-
-;;;###autoload
-(defun projectile-find-changed-file (&optional arg)
-  "Jump to a file changed in the current project.
-
-That is everything git reports as staged, unstaged or untracked.  With a
-prefix ARG you are asked for a revision to compare against instead - a
-branch, say - and the candidates become everything that differs from it,
-which is the \"what did this branch touch\" list.
-
-Only git projects are supported."
-  (interactive "P")
-  (let* ((root (projectile-acquire-root))
-         (base (when arg (projectile--read-git-ref root))))
-    (unless (eq (projectile-project-vcs root) 'git)
-      (user-error "`projectile-find-changed-file' needs a git project"))
-    (let ((files (projectile-git-changed-files root base)))
-      (unless files
-        (user-error "No changed files in %s%s" root
-                    (if base (format " compared to %s" base) "")))
-      (find-file (expand-file-name
-                  (projectile-completing-read
-                   (if base (format "Changed vs %s: " base) "Changed file: ")
-                   files :caller 'projectile-find-changed-file)
-                  root))
-      (run-hooks 'projectile-find-file-hook))))
 
 (defun projectile-dashboard--git-status (root)
   "Return the git branch and working tree counts for ROOT as a plist.
@@ -15707,7 +17512,7 @@ we can't vouch for; everything else degrades to the bare VCS name."
   "Return ROOT's most frecent files, best first.
 This is the ranking `projectile-find-file' completion uses (see
 `projectile--frecency-score'), capped at
-`projectile-dashboard-recent-files'.
+`projectile-dashboard-max-recent-files'.
 
 The history outlives the files it tracks, so candidates are checked for
 existence as they are taken - which normally means one check per file
@@ -15726,7 +17531,7 @@ tracked for remote projects in the first place)."
               (remote (file-remote-p root))
               (taken 0)
               recent)
-          (while (and ranked (< taken projectile-dashboard-recent-files))
+          (while (and ranked (< taken projectile-dashboard-max-recent-files))
             (let ((entry (pop ranked)))
               (when (or remote
                         (file-exists-p (expand-file-name (car entry) root)))
@@ -16200,23 +18005,42 @@ remote project, or under any other VCS, that section says so instead.
 
 ;;; Projectile Minor mode
 
+(defvar-local projectile--mode-line nil
+  "The mode-line lighter Projectile shows in this buffer.
+Seeded from `projectile-mode-line-prefix' and replaced by
+`projectile-update-mode-line' once the buffer's project is known.  A
+buffer that never gets that far keeps the prefix: that is every buffer
+when `projectile-dynamic-mode-line' is off, and remote ones always,
+since both update paths skip them to avoid a TRAMP round trip.")
+
 (defcustom projectile-mode-line-prefix
   " Projectile"
   "Mode line lighter prefix for Projectile.
 It's used by `projectile-default-mode-line'
 when using dynamic mode line lighter and is the only
-thing shown in the mode line otherwise."
+thing shown in the mode line otherwise.
+
+Change the value via Customize or `setopt' so it takes effect
+immediately; a plain `setq' only reaches buffers whose lighter is
+recomputed later, and none are when `projectile-dynamic-mode-line' is
+off."
   :group 'projectile
   :type 'string
+  :set (lambda (symbol value)
+         (set-default symbol value)
+         ;; The lighter is a variable, not a computation, so buffers that
+         ;; never recompute it - all of them with `projectile-dynamic-mode-line'
+         ;; off - would otherwise keep displaying whatever the prefix was
+         ;; when Projectile loaded.
+         (setq-default projectile--mode-line value)
+         (force-mode-line-update t))
   :package-version '(projectile . "0.12.0"))
 
 (defcustom projectile-show-menu t
-  "Controls whether to display Projectile's menu."
+  "Whether to display Projectile's menu."
   :group 'projectile
   :type 'boolean
   :package-version '(projectile . "2.6.0"))
-
-(defvar-local projectile--mode-line projectile-mode-line-prefix)
 
 (defun projectile-default-mode-line ()
   "Report project name and type in the modeline."
@@ -16294,8 +18118,14 @@ Magit that don't trigger `find-file-hook'."
     (define-key map (kbd "k") #'projectile-kill-buffers)
     (define-key map (kbd "l") #'projectile-find-file-in-directory)
     (define-key map (kbd "m") #'projectile-dispatch)
-    ;; projects related to this one, in other repositories
-    (define-key map (kbd "n") #'projectile-switch-sibling-project)
+    ;; projects related to this one, in other repositories - the keys
+    ;; mirror the project-wide ones a level down, as `c m' does
+    (define-key map (kbd "n p") #'projectile-switch-sibling-project)
+    (define-key map (kbd "n f") #'projectile-find-file-in-sibling-projects)
+    (define-key map (kbd "n s") #'projectile-search-in-sibling-projects)
+    (define-key map (kbd "n b") #'projectile-switch-to-buffer-in-sibling-projects)
+    (define-key map (kbd "n o") #'projectile-multi-occur-in-sibling-projects)
+    (define-key map (kbd "n t") #'projectile-todos-in-sibling-projects)
     (define-key map (kbd "o") #'projectile-multi-occur)
     (define-key map (kbd "p") #'projectile-switch-project)
     (define-key map (kbd "q") #'projectile-switch-open-project)
@@ -16305,7 +18135,9 @@ Magit that don't trigger `find-file-hook'."
     (define-key map (kbd "s s") #'projectile-search)
     (define-key map (kbd "s g") #'projectile-grep)
     (define-key map (kbd "s r") #'projectile-ripgrep)
-    (define-key map (kbd "s a") #'projectile-ag)
+    ;; obsolete, but it keeps its key until it is removed in 4.0
+    (with-suppressed-warnings ((obsolete projectile-ag))
+      (define-key map (kbd "s a") #'projectile-ag))
     (define-key map (kbd "s x") #'projectile-find-references)
     (define-key map (kbd "s R") #'projectile-search-review)
     (define-key map (kbd "s X") #'projectile-search-regexp-review)
@@ -16344,10 +18176,15 @@ Magit that don't trigger `find-file-hook'."
     (define-key map (kbd "c X") #'projectile-repeat-last-task)
     ;; integration with utilities
     (define-key map (kbd "x r") #'projectile-run)
+    (define-key map (kbd "x 4 r") #'projectile-run-other-window)
     (define-key map (kbd "x e") #'projectile-run-eshell)
+    (define-key map (kbd "x 4 e") #'projectile-run-eshell-other-window)
     (define-key map (kbd "x i") #'projectile-run-ielm)
+    (define-key map (kbd "x 4 i") #'projectile-run-ielm-other-window)
     (define-key map (kbd "x t") #'projectile-run-term)
+    (define-key map (kbd "x 4 t") #'projectile-run-term-other-window)
     (define-key map (kbd "x s") #'projectile-run-shell)
+    (define-key map (kbd "x 4 s") #'projectile-run-shell-other-window)
     (define-key map (kbd "x g") #'projectile-run-gdb)
     (define-key map (kbd "x v") #'projectile-run-vterm)
     (define-key map (kbd "x 4 v") #'projectile-run-vterm-other-window)
@@ -16527,8 +18364,11 @@ PROPS is a plist of:
 ;; Regexp search
 (projectile-dispatch--define projectile-dispatch-search projectile-search
   :prefix-arg "--regexp")
-(projectile-dispatch--define projectile-dispatch-ag projectile-ag
-  :prefix-arg "--regexp")
+;; `projectile-ag' is obsolete, and so is its wrapper; both stay until 4.0
+(with-suppressed-warnings ((obsolete projectile-ag))
+  (projectile-dispatch--define projectile-dispatch-ag projectile-ag
+    :prefix-arg "--regexp"))
+(make-obsolete 'projectile-dispatch-ag 'projectile-dispatch-ripgrep "3.5.0")
 (projectile-dispatch--define projectile-dispatch-ripgrep projectile-ripgrep
   :prefix-arg "--regexp")
 
@@ -16546,6 +18386,19 @@ buffer."
       (call-interactively (if (member "--regexp" switches)
                               #'projectile-search-regexp-review
                             #'projectile-search-review)))))
+
+(defun projectile-dispatch-search-siblings ()
+  "Sibling-project search honouring the search switches.
+`--regexp' reads the term as an Emacs regexp, `--case-sensitive' seeds
+the search case-sensitive and `--word' matches whole words; all can still
+be flipped (`x'/`c'/`w') in the results buffer."
+  (interactive)
+  (let* ((switches (projectile-dispatch--args))
+         (case-fold-search (if (member "--case-sensitive" switches)
+                               nil case-fold-search))
+         (projectile-search-whole-word
+          (if (member "--word" switches) t projectile-search-whole-word)))
+    (projectile-search-in-sibling-projects (and (member "--regexp" switches) t))))
 
 (defun projectile-dispatch-replace-review ()
   "Reviewable replace honouring the `--regexp' and `--case-sensitive' switches.
@@ -16581,10 +18434,12 @@ Like `projectile-dispatch-search-review', but for the replace reviewer."
 ;; The menu keys deliberately match the `projectile-command-map' bindings.
 ;; The transient prefix is defined lazily: loading `transient' costs a few
 ;; milliseconds and some memory for every session, while the menu is only
-;; needed once invoked.  `projectile-dispatch' below is a stub that loads
-;; `transient', evaluates the real definition (replacing itself), and
-;; re-invokes it; `transient' is required at compile time (see the top of
-;; the file) so the macro still expands during byte-compilation.
+;; needed once invoked.  `projectile-dispatch' below is a stub; the real
+;; definition replaces it as soon as `transient' is loaded, whether by the
+;; stub itself or by anything else, so user code can extend the menu with
+;; `transient-append-suffix' right after `(require 'transient)'.
+;; `transient' is required at compile time (see the top of the file) so the
+;; macro still expands during byte-compilation.
 (defun projectile--dispatch-define ()
   "Define the `projectile-dispatch' transient prefix, replacing the stub."
   (transient-define-prefix projectile-dispatch ()
@@ -16616,6 +18471,7 @@ search/replace case-sensitive, `--word' makes it match whole words,
       ("l" "file in dir" projectile-find-file-in-directory)
       ("C" "changed file" projectile-find-changed-file)
       ("F" "file in known projects" projectile-find-file-in-known-projects)
+      ("nf" "file in sibling projects" projectile-find-file-in-sibling-projects)
       ("d" "dir" projectile-dispatch-find-dir)
       ("D" "dired" projectile-dispatch-dired)
       ("e" "recentf" projectile-recentf)
@@ -16626,6 +18482,7 @@ search/replace case-sensitive, `--word' makes it match whole words,
       ("J" "toggle related" projectile-toggle-related-file)]
      ["Buffers"
       ("b" "switch buffer" projectile-dispatch-switch-to-buffer)
+      ("nb" "buffer in siblings" projectile-switch-to-buffer-in-sibling-projects)
       ("C-o" "display buffer" projectile-display-buffer)
       ("I" "ibuffer" projectile-ibuffer)
       ("k" "kill buffers" projectile-kill-buffers)
@@ -16638,9 +18495,12 @@ search/replace case-sensitive, `--word' makes it match whole words,
       ("ss" "search" projectile-dispatch-search)
       ("sg" "grep" projectile-grep)
       ("sr" "ripgrep" projectile-dispatch-ripgrep)
-      ("sa" "ag" projectile-dispatch-ag)
+      ("sa" "ag (deprecated)" projectile-dispatch-ag)
       ("sx" "references" projectile-find-references)
       ("sR" "search (review)" projectile-dispatch-search-review)
+      ("ns" "search siblings" projectile-dispatch-search-siblings)
+      ("no" "multi-occur siblings" projectile-multi-occur-in-sibling-projects)
+      ("nt" "todos in siblings" projectile-todos-in-sibling-projects)
       ("st" "todos" projectile-todos)
       ("o" "multi-occur" projectile-multi-occur)
       ("r" "replace" projectile-replace)
@@ -16650,7 +18510,7 @@ search/replace case-sensitive, `--word' makes it match whole words,
       ("p" "switch project" projectile-dispatch-switch-project)
       ("q" "switch open project" projectile-switch-open-project)
       ("W" "switch worktree" projectile-switch-worktree)
-      ("n" "switch sibling project" projectile-switch-sibling-project)
+      ("np" "switch sibling project" projectile-switch-sibling-project)
       ("A" "add known project" projectile-add-known-project)
       ("v" "vc" projectile-vc)
       ("P" "dashboard" projectile-dashboard)
@@ -16708,16 +18568,23 @@ search/replace case-sensitive, `--word' makes it match whole words,
 (shells), and `--display' opens the result in another window or frame
 (file/buffer/project commands)."
   (interactive)
-  ;; Loading `transient' is deferred until the menu is first used; this
-  ;; stub is replaced by the real transient prefix on that first call.
+  ;; Loading `transient' is deferred until the menu is first used.  Loading
+  ;; it defines the real menu (see the `with-eval-after-load' below); the
+  ;; stub's marker property still being there means that didn't happen.
   (require 'transient)
-  (projectile--dispatch-define)
+  (when (eq (get 'projectile-dispatch 'transient--prefix) t)
+    (projectile--dispatch-define))
   (call-interactively 'projectile-dispatch))
 
 ;; Mark the stub as a transient prefix so `projectile--transient-command-p'
-;; recognizes it before the first invocation replaces the stub (and this
-;; property) with the real definition.
+;; recognizes it before the real definition replaces the stub (and this
+;; property).
 (put 'projectile-dispatch 'transient--prefix t)
+
+;; Replace the stub once `transient' is loaded.  This must come after the
+;; stub: it runs immediately when `transient' is already loaded.
+(with-eval-after-load 'transient
+  (projectile--dispatch-define))
 
 (defvar projectile-mode-map
   (let ((map (make-sparse-keymap)))
@@ -16730,6 +18597,7 @@ search/replace case-sensitive, `--word' makes it match whole words,
          ["Find file" projectile-find-file]
          ["Find file (all, ignoring rules)" projectile-find-file-all]
          ["Find file in known projects" projectile-find-file-in-known-projects]
+         ["Find file in sibling projects" projectile-find-file-in-sibling-projects]
          ["Find test file" projectile-find-test-file]
          ["Find directory" projectile-find-dir]
          ["Find file in directory" projectile-find-file-in-directory]
@@ -16741,6 +18609,7 @@ search/replace case-sensitive, `--word' makes it match whole words,
          ["Toggle between related files" projectile-toggle-related-file])
         ("Buffers"
          ["Switch to buffer" projectile-switch-to-buffer]
+         ["Switch to buffer in sibling projects" projectile-switch-to-buffer-in-sibling-projects]
          ["Kill project buffers" projectile-kill-buffers]
          ["Save project buffers" projectile-save-project-buffers]
          ["Recent files" projectile-recentf]
@@ -16756,6 +18625,8 @@ search/replace case-sensitive, `--word' makes it match whole words,
          "--"
          ["Switch to project" projectile-switch-project]
          ["Switch to open project" projectile-switch-open-project]
+         ["Switch to sibling project" projectile-switch-sibling-project]
+         ["Switch to worktree" projectile-switch-worktree]
          "--"
          ["Discover projects in directory" projectile-discover-projects-in-directory]
          ["Discover projects in search path" projectile-discover-projects-in-search-path]
@@ -16779,7 +18650,10 @@ search/replace case-sensitive, `--word' makes it match whole words,
          ["Search (default backend)" projectile-search]
          ["Search with grep" projectile-grep]
          ["Search with ripgrep" projectile-ripgrep]
-         ["Search with ag" projectile-ag]
+         ["Search with ag (deprecated)" projectile-ag]
+         ["Search in sibling projects" projectile-search-in-sibling-projects]
+         ["TODOs in sibling projects" projectile-todos-in-sibling-projects]
+         ["Multi-occur in sibling projects" projectile-multi-occur-in-sibling-projects]
          ["Project TODOs (review)" projectile-todos]
          ["Replace in project" projectile-replace]
          ["Replace in project (review)" projectile-replace-review]
@@ -16879,14 +18753,10 @@ when opening new files.  PROJECT-ROOT defaults to the current project."
 ;; See https://github.com/bbatsov/projectile/issues/1591 for
 ;; more details.
 
-;; it's safe to require this directly, as it was added in Emacs 25.1
 (require 'project)
 
-;; Only define an override for project-root if the method exists.  For versions
-;; before emacs 28, project.el provided project-roots instead of project-root.
-(if (fboundp 'project-root)
-    (cl-defmethod project-root ((project (head projectile)))
-      (cdr project)))
+(cl-defmethod project-root ((project (head projectile)))
+  (cdr project))
 
 (cl-defmethod project-files ((project (head projectile)) &optional _dirs)
   (let ((root (project-root project)))
@@ -16956,6 +18826,7 @@ Otherwise behave as if called interactively.
     (add-hook 'dired-before-readin-hook #'projectile-track-known-projects-find-file-hook t)
     (add-hook 'dired-before-readin-hook #'projectile--maybe-run-project-changed-functions t)
     (add-hook 'kill-emacs-hook #'projectile--frecency-save)
+    (add-hook 'kill-emacs-hook #'projectile--flush-pending-caches)
     (when projectile-dynamic-mode-line
       (add-hook 'window-configuration-change-hook #'projectile-update-mode-line-on-window-change))
     (add-hook 'kill-emacs-hook #'projectile--teardown-all-watches)
@@ -16972,6 +18843,7 @@ Otherwise behave as if called interactively.
     (remove-hook 'dired-before-readin-hook #'projectile--maybe-run-project-changed-functions)
     (projectile--frecency-save)
     (remove-hook 'kill-emacs-hook #'projectile--frecency-save)
+    (remove-hook 'kill-emacs-hook #'projectile--flush-pending-caches)
     (remove-hook 'window-configuration-change-hook #'projectile-update-mode-line-on-window-change)
     (remove-hook 'kill-emacs-hook #'projectile--teardown-all-watches)
     (projectile--teardown-all-watches)
@@ -16983,7 +18855,7 @@ Otherwise behave as if called interactively.
 
 ;;; savehist-mode - When `savehist-mode' is t, projectile-project-command-history will be saved.
 ;; See https://github.com/bbatsov/projectile/issues/1637 for more details
-(defvar savehist-additional-variables nil)
+(defvar savehist-additional-variables)
 
 (defun projectile--register-savehist-variables ()
   "Add Projectile's persistable history variables to savehist."
@@ -17063,14 +18935,22 @@ mode *after* Emacs has finished starting never triggers a restore."
   :type 'boolean
   :package-version '(projectile . "3.2.0"))
 
-(defcustom projectile-session-autosave nil
+(define-obsolete-variable-alias 'projectile-session-autosave
+  'projectile-session-auto-save "3.5.0")
+
+(defcustom projectile-session-auto-save t
   "Whether `projectile-session-mode' saves sessions automatically.
-When non-nil, the outgoing project's session is saved when you switch
-away from it, and every open project's session is saved when Emacs exits.
-Degenerate layouts with no serializable buffer are skipped."
+When non-nil (the default), the outgoing project's session is saved when
+you switch away from it, and every open project's session is saved when
+Emacs exits.  Degenerate layouts with no serializable buffer are skipped.
+
+Sessions are what `projectile-session-restore-on-switch' reads, so with
+this off the mode restores layouts it never records: nothing comes back
+until you save one yourself with `projectile-session-save'.  Turn it off
+if you would rather decide which layouts are worth keeping."
   :group 'projectile
   :type 'boolean
-  :package-version '(projectile . "3.2.0"))
+  :package-version '(projectile . "3.5.0"))
 
 (defcustom projectile-session-buffer-serializers
   '((dired-mode
@@ -17356,7 +19236,8 @@ When the current tab holds no project, fall back to the plain
         (switch-to-buffer
          (projectile-completing-read
           "Switch to project buffer: "
-          (mapcar #'buffer-name (projectile-project-buffers root))))
+          (mapcar #'buffer-name (projectile-project-buffers root))
+          :category 'buffer))
       (call-interactively #'switch-to-buffer))))
 
 ;;; Session persistence
@@ -17675,7 +19556,7 @@ PROJECT defaults to the current project's root."
   "Save the current project's session when autosave is enabled.
 Wired onto `projectile-before-switch-project-hook', where the current
 project is still the one being switched away from."
-  (when projectile-session-autosave
+  (when projectile-session-auto-save
     (ignore-errors (projectile-session-save))))
 
 (defun projectile-session--save-all-tabs ()
@@ -17707,7 +19588,7 @@ session was actually written."
 Every open project tab's window layout and buffers are saved (see
 `projectile-session-save'); a tab whose layout has no serializable buffer
 is skipped.  Unlike autosave, this runs regardless of
-`projectile-session-autosave'.  When called interactively, report how many
+`projectile-session-auto-save'.  When called interactively, report how many
 sessions were saved."
   (interactive)
   ;; `--save-all-tabs' selects each project tab in turn and restores the
@@ -17762,7 +19643,7 @@ restored.  Return that count."
   "Save every open project's session when autosave is enabled.
 Wired onto `kill-emacs-hook'; the frame is going away, so the tab left
 selected by `projectile-session--save-all-tabs' does not matter."
-  (when projectile-session-autosave
+  (when projectile-session-auto-save
     (projectile-session--save-all-tabs)))
 
 (defun projectile-session--maybe-restore-on-startup ()
@@ -17807,7 +19688,7 @@ existing tabs untouched."
     (setq projectile-switch-project-action #'projectile-session-switch-project-action)
     ;; Autosave wiring.  `add-hook' is idempotent for an `eq' function, so a
     ;; double enable can't stack duplicates; the actual saving is gated on
-    ;; `projectile-session-autosave' inside the hook functions.
+    ;; `projectile-session-auto-save' inside the hook functions.
     (add-hook 'projectile-before-switch-project-hook
               #'projectile-session--maybe-autosave)
     (add-hook 'kill-emacs-hook #'projectile-session--autosave-on-kill)
