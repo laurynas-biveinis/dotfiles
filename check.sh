@@ -509,11 +509,23 @@ else
 	ERRORS=$((ERRORS + 1))
 fi
 
-echo -n "Running Python unit tests... "
+# Tests of the *2qif programs, whose shebangs use python, live in qif/, which
+# has no __init__.py, so the python3 discovery below does not descend into it.
+# Everything else runs on python3, as Claude Code's helpers and hooks do; the
+# two names can resolve to different interpreters in the same shell.
+echo -n "Running xml2qif unit tests with python... "
+if python -B -m unittest discover -s dotfiles/tests/qif; then
+	echo "OK!"
+else
+	echo "xml2qif unit tests with python failed!"
+	ERRORS=$((ERRORS + 1))
+fi
+
+echo -n "Running Python unit tests with python3... "
 if python3 -B -m unittest discover -s dotfiles/tests; then
 	echo "OK!"
 else
-	echo "Python unit tests failed!"
+	echo "Python unit tests with python3 failed!"
 	ERRORS=$((ERRORS + 1))
 fi
 

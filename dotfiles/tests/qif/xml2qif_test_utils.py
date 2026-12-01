@@ -5,7 +5,7 @@ import sys
 import types
 from pathlib import Path
 
-BIN_DIR = Path(__file__).resolve().parent.parent.parent / "scripts" / "usr" / "bin"
+BIN_DIR = Path(__file__).resolve().parents[3] / "scripts" / "usr" / "bin"
 if str(BIN_DIR) not in sys.path:
     sys.path.insert(0, str(BIN_DIR))
 
