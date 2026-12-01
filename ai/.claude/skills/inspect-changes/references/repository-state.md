@@ -86,7 +86,7 @@ content. Write complete command output directly to scratch files rather than
 reconstructing it from truncated tool output. No project writes or object
 creation (`git write-tree`, `git hash-object -w`) are needed.
 
-Compare saved outputs using the already-allowed
+Compare saved outputs using
 `git diff --no-index --quiet --no-ext-diff --no-textconv -- <saved> <fresh>`:
 exit 0 means equal, 1 means different, and any other status is a failed check.
 This compares scratch evidence only; `--no-index` remains invalid as a review

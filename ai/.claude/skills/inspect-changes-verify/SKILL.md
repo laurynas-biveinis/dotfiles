@@ -5,15 +5,10 @@ description: >-
   code and return its verdict.
 user-invocable: false
 allowed-tools: >-
-  Bash(git diff:*)
-  Bash(git log:*)
   Bash(git status:*)
-  Bash(git show:*)
-  Bash(git blame:*)
   Bash(git merge-base:*)
   Bash(git rev-parse:*)
   Bash(git symbolic-ref --quiet --no-recurse HEAD)
-  Bash(git grep:*)
   Bash(git ls-files:*)
   Bash(git ls-tree:*)
   Read

@@ -5,15 +5,10 @@ description: >-
   Use when the caller requests a review report without fixes or tracking
   operations.
 allowed-tools: >-
-  Bash(git diff:*)
-  Bash(git log:*)
   Bash(git status:*)
-  Bash(git show:*)
-  Bash(git blame:*)
   Bash(git merge-base:*)
   Bash(git rev-parse:*)
   Bash(git symbolic-ref --quiet --no-recurse HEAD)
-  Bash(git grep:*)
   Bash(git ls-files:*)
   Bash(git ls-tree:*)
   Read
@@ -1023,7 +1018,7 @@ exactly as `git diff --staged` above, `REV = HEAD` included. Only when it fails
 belongs to no commit; skip the computation below, omit placement context from
 the subagent prompts, and run the rest of Phase 3 unchanged.
 
-Where placement applies, compute the stack with allowed commands only:
+Where placement applies, compute the stack with read-only Git commands only:
 
 - Trunk branch = `main` if `git rev-parse --verify --quiet main` succeeds, else
   `master` if `git rev-parse --verify --quiet master` succeeds.

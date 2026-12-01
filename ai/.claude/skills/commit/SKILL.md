@@ -4,8 +4,6 @@ context: fork
 model: haiku
 agent: general-purpose
 allowed-tools: >-
-  Bash(git diff:*)
-  Bash(git log:*)
   Bash(git status:*)
   Bash(git commit:*)
   Bash(cat:*)

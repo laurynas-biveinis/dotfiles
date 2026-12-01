@@ -11,12 +11,8 @@
       "WebFetch(domain:docs.anthropic.com)",
       "Bash(gh repo view:*)",
       "Bash(gh auth refresh:*)",
-      "Bash(checkov:*)",
       "Bash(./check.sh)",
-      "Bash(zizmor:*)",
       "WebSearch",
-      "Bash(prettier:*)",
-      "Bash(git log:*)",
       "Bash(cat:*)",
       "WebFetch(domain:raw.githubusercontent.com)"
     ],

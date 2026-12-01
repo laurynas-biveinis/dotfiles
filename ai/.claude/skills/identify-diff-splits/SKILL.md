@@ -6,7 +6,7 @@ description: >-
 model: haiku
 context: fork
 agent: general-purpose
-allowed-tools: Bash(git diff:*) Read
+allowed-tools: Read
 ---
 
 # Identify Diff Splits
