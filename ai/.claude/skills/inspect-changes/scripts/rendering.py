@@ -164,11 +164,14 @@ def close_fence(text):
     """Close a fence left open at the end of rendered text.
 
     The report concatenates findings, so an open fence would turn every later
-    one into code. Fence lines inside a raw HTML block count as fences, as in
-    markdown-it with raw HTML disabled. CommonMark parses none there, so under
+    one into code. Findings seldom contain raw HTML, so this helper leaves
+    it untracked. It counts fence lines inside HTML blocks as markdown-it
+    with raw HTML disabled does. CommonMark ignores those fences, so under
     cmark and micromark, raw HTML disabled or not, the closer this adds or
-    omits can turn the rest of the report into code. Bodies seldom hold raw
-    HTML.
+    omits can turn the rest of the report into code. Depending on the
+    renderer, an unclosed <!-- or <script> (among other raw-HTML openers), or
+    an unclosed <details> in an analysis body, can hide or garble every later
+    finding and the summary.
     """
     fence = None
     for line in LINE_END.split(text):
