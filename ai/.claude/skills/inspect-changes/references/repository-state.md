@@ -8,9 +8,14 @@ placement can depend on paths and refs outside the selected diff.
 
 ## Capture the basis
 
-Before Scope's first read, record the repository root, scope working
-directory, and resolved Git directory. Capture each observation below with
-its command, exit status, and complete stdout; retain stderr on failures.
+Before Scope's first read, run `mktemp -d /tmp/inspect-basis.XXXXXX` once
+for this review. Keep any capture script in the directory it prints.
+Record the repository root, scope working directory, and resolved Git
+directory. Redirect stdout from each observation below and each scope probe
+directly to a separate file in the new directory as the command runs.
+Record each command and exit status, and retain stderr on failures. Write
+each Read/Glob observation to its own file there too: `absent` for a missing
+path, otherwise the content without Read's line-number prefixes.
 Run root-wide observations from the repository root, without scope filters:
 
 - `git rev-parse --verify --quiet HEAD`, plus
@@ -61,8 +66,8 @@ cannot distinguish successive edits inside an already-dirty submodule.
 
 After Scope succeeds, derive a fresh slug and `claim` it as the entrypoint
 says. Read the state file `claim` created, then Write the state over its
-placeholder. Save the observations in separate files under the prefix `claim`
-printed and link them from the state file. Record:
+placeholder. Record the capture directory's absolute path and link to the
+original observation files and selected probe output there. Record:
 
 - The original scope request (or default precedence), merge intent,
   verbatim caller requirements, and the known-findings source and snapshot
@@ -80,11 +85,14 @@ printed and link them from the state file. Record:
   marked stack, pinned `REV`, and `BASE` if present. WIP has no such commit
   context.
 
-The initial observations and selected probe are immutable. Append later
-checks and their separate output paths; never replace the basis with current
-content. Write complete command output directly to scratch files rather than
-reconstructing it from truncated tool output. No project writes or object
-creation (`git write-tree`, `git hash-object -w`) are needed.
+The initial observations and selected probe are immutable. At each later
+boundary check, save each observation the same way, in fresh files under
+the claimed prefix. Save every other command output the basis or a check
+keeps, the scope command's stdout included, the same way; never rebuild it
+from truncated tool output. Append the check and its output paths to the
+state file.
+No project writes or object creation (`git write-tree`, `git hash-object -w`)
+are needed.
 
 Compare saved outputs using
 `git diff --no-index --quiet --no-ext-diff --no-textconv -- <saved> <fresh>`:
@@ -113,7 +121,8 @@ precedence over retry exhaustion and every normal continuation path.
 
 - Before any dispatch: return `Status: not-run`, `Report: none`, naming
   the changed components or failed command in `Reason`. Retain any basis
-  files already written; the earlier Scope stops still write none.
+  files already written. An earlier Scope stop leaves the capture directory
+  in place and writes no `/tmp/inspect-changes-*` file.
 - After dispatch began: append the changed components or failed command and
   the last accepted checkpoint to `limitations.md`. Assemble an `incomplete`
   report from evidence accepted before detection, retaining the original

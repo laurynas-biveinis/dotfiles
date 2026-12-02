@@ -1,9 +1,9 @@
 # Review topic
 
-A skill uses this rule when it names every review file
-`/tmp/<skill>-<topic>-<suffix>`, except its report `/tmp/<skill>-<topic>.md`,
-and writes `/tmp/<skill>-<topic>-state.md` before any other. `<skill>` is that
-skill's name.
+This rule covers the files a skill names for a review topic; `<skill>` is
+that skill's name. The skill writes `/tmp/<skill>-<topic>-state.md` before
+any other topic file. The report is `/tmp/<skill>-<topic>.md` and other topic
+files use `/tmp/<skill>-<topic>-<suffix>`.
 
 Suffix the derived `<topic>` with the smallest free integer (`-2`, `-3`, …) if
 any `/tmp/<skill>-<topic>*` file already exists, or if

@@ -5,6 +5,7 @@ description: >-
   Use when the caller requests a review report without fixes or tracking
   operations.
 allowed-tools: >-
+  Bash(mktemp -d /tmp/inspect-basis.XXXXXX)
   Bash(git status:*)
   Bash(git merge-base:*)
   Bash(git rev-parse:*)
