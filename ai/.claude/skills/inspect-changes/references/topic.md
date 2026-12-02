@@ -14,6 +14,8 @@ Apply that second test to the derived slug only; `<topic>-<n>` is free when no
 since `/tmp` may be case-insensitive.
 
 inspect-changes applies this rule through its reply script's `claim` command,
-which creates the state file in the same step. A skill that applies it by hand
-checks before it creates, so two of its reviews that start together can still
-take colliding topics.
+which creates the state file in the same step. It serializes one account's
+claims only, so two accounts claiming overlapping topics at the same moment
+can leave one review refused. A skill that applies the rule by hand checks
+before it creates, so two of its reviews that start together can still take
+colliding topics.

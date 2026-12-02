@@ -11,6 +11,7 @@ import json
 import os
 import re
 import sys
+from contextlib import ExitStack
 from pathlib import Path
 
 # The script runs from the dotfiles tree, which a review must not write into.
@@ -949,16 +950,23 @@ def check_arguments(args):
         raise Refusal(f"not a finding ID: {args.id!r}")
 
 
-def main():
+def main(lock_prefix=REVIEW_FILES):
     """Dispatch a subcommand."""
     args = build_parser().parse_args()
     try:
         check_arguments(args)
-        # One command at a time across reviews: each one's checks and writes
-        # then see the files as the previous command left them.
+        # Serialize this user's checks and writes across reviews. An account that
+        # creates this name first can refuse or stall every one of this user's
+        # commands; a hostile local account is out of scope.
+        path = f"{lock_prefix}.lock-{os.getuid()}"
         flags = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW
-        with os.fdopen(os.open(REVIEW_FILES + ".lock", flags, 0o600)) as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+        with ExitStack() as cleanup:
+            try:
+                lock = os.open(path, flags, 0o600)
+                cleanup.callback(os.close, lock)
+                fcntl.flock(lock, fcntl.LOCK_EX)
+            except OSError as error:
+                raise Refusal(f"{path} is unwritable: {error.strerror}") from None
             return args.func(args)
     except InvalidReply as error:
         print(f"invalid: {error}")

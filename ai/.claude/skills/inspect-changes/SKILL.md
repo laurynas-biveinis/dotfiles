@@ -52,8 +52,8 @@ Reason: <brief summary or the existing stop/abort diagnostic verbatim>
 new findings and no completion limitation occurred. It can still carry kept
 findings: convergence describes the inspection, not whether the code is fixed.
 `not-run` covers Scope's pre-dispatch stops and a failed `claim`; `aborted`
-covers initial-draft or verification retry exhaustion and a review file the
-script cannot read or write. A report assembled after
+covers initial-draft or verification retry exhaustion and an `unreadable` or
+`unwritable` refusal after `claim`. A report assembled after
 any of the following is `incomplete`, even if a later draft pass yields no new
 findings:
 
@@ -553,15 +553,16 @@ the draft file. For a missing assembly input, write it (scope and baseline from
 the values the state file records, the summary per Phase 4) and re-run
 `assemble`. Review inputs must be readable regular files, and the script also
 refuses a failed write, including a symlink loop, an unusable link destination
-or a directory at the target. For `refused: <path> is unreadable: <reason>` or
+or a directory at the target. Failure to open or acquire the user's lock also
+produces an unwritable refusal. For `refused: <path> is unreadable: <reason>` or
 `refused: <path> is unwritable: <reason>`, preserve the file and any links to
-it, and stop with `Status: aborted`, `Report: none`, and the refusal line
-verbatim in `Reason`.
+it, and stop with `Report: none` and the refusal line verbatim in `Reason`.
+Use `Status: not-run` during `claim` and `Status: aborted` after it.
 If a later command refuses its prefix, as outside
 `/tmp/inspect-changes-*` or for its parent directory, re-run it with the prefix
-printed by `claim`. For a refused `claim`, derive a one-component kebab-case
-slug and claim once more. If that claim is refused too, or any `claim` prints
-neither a `claimed` nor a `refused:` line, stop before dispatch with
+printed by `claim`. For any other refused `claim`, derive a one-component
+kebab-case slug and claim once more. If that claim is refused too, or any
+`claim` prints neither `claimed` nor `refused:`, stop before dispatch with
 `Status: not-run`, `Report: none`, and that output verbatim in `Reason`. For the
 findings any other refusal names, finish their Phase 2 or Phase 3 work, taking
 the IDs to analyze from `pending-analysis`, after which the usual loop decides
@@ -720,11 +721,11 @@ compares only the candidates this test passed.
 `<slug>` is a 1–3-word kebab-case slug derived from the diff (module name,
 feature, or commit subject). Run `claim /tmp/inspect-changes-<slug>`: it picks
 the topic by the [review topic](references/topic.md) rule and creates its state
-file in one step, under the lock every review's script calls share, so reviews
-that start together cannot take colliding topics. It prints `claimed <prefix>`;
-`<topic>` is `<prefix>` without `/tmp/inspect-changes-`: `<slug>` in lowercase,
-plus `-<n>` when another review's filenames could reach it. Never pick or
-suffix a topic yourself. After Scope succeeds, persist the review basis per
+file in one step, under a lock shared by that user's reviews, so that user's
+reviews that start together cannot take colliding topics. It prints
+`claimed <prefix>`. Removing `/tmp/inspect-changes-` gives the lowercase topic,
+with `-<n>` appended when another review's filenames could reach it. Never
+pick or suffix a topic yourself. After Scope succeeds, persist the basis per
 [repository state](references/repository-state.md) before any dispatch, even if
 no draft file is ever written.
 

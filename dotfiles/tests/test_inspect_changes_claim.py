@@ -3,6 +3,8 @@
 import contextlib
 import errno
 import fcntl
+import importlib
+import io
 import os
 import shutil
 import subprocess
@@ -10,11 +12,13 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from inspect_changes_replies_test_utils import SCRIPT, RepliesTestCase, limit_file_size
 
 CLAIMED = "Claimed; the review basis is not written yet.\n"
-LOCK = "/tmp/inspect-changes-.lock"
+LOCK_NAME = f"inspect-changes-.lock-{os.getuid()}"
+LOCK = f"/tmp/{LOCK_NAME}"
 
 
 class ClaimTest(RepliesTestCase):
@@ -23,6 +27,18 @@ class ClaimTest(RepliesTestCase):
     def claim(self, slug):
         """Claim a slug among the scratch directory's review files."""
         return self.run_script("claim", str(self.dir / f"inspect-changes-{slug}"))
+
+    def claim_in_process(self, prefix):
+        """Run the claim command with the filesystem calls supplied by the test."""
+        with (
+            patch.object(sys, "path", [str(SCRIPT.parent), *sys.path]),
+            patch.object(sys, "argv", [str(SCRIPT), "claim", prefix]),
+            contextlib.redirect_stdout(io.StringIO()) as output,
+        ):
+            status = importlib.import_module("replies").main(
+                self.dir / "inspect-changes-"
+            )
+        return status, output.getvalue()
 
     def test_free_topic_is_claimed_as_is(self):
         """A slug no review file starts with is the topic; its state file appears."""
@@ -39,6 +55,20 @@ class ClaimTest(RepliesTestCase):
         self.assertEqual(result.stdout, f"claimed {self.prefix}-3\n")
         self.assertEqual(self.path("3-state.md").read_text(encoding="utf-8"), CLAIMED)
         self.assertFalse(self.path("state.md").exists())
+
+    def test_claim_retries_state_files_created_after_listing(self):
+        """Losing successive exclusive creates preserves each earlier claim."""
+        for suffix in ("state.md", "2-state.md"):
+            self.put(suffix, "Earlier claim.\n")
+        with patch("os.listdir", return_value=[]) as listing:
+            result = self.claim_in_process(self.prefix)
+        listing.assert_called_once_with(self.dir)
+        self.assertEqual(result, (0, f"claimed {self.prefix}-3\n"))
+        for suffix in ("state.md", "2-state.md"):
+            self.assertEqual(
+                self.path(suffix).read_text(encoding="utf-8"), "Earlier claim.\n"
+            )
+        self.assertEqual(self.path("3-state.md").read_text(encoding="utf-8"), CLAIMED)
 
     def test_topic_extending_a_live_review_is_suffixed_once(self):
         """A state file at a hyphen cut of the slug takes it, but not its suffixes."""
@@ -159,6 +189,42 @@ class ClaimTest(RepliesTestCase):
         self.assertEqual(
             self.path("state.md").read_text(encoding="utf-8"), "Claimed.\n"
         )
+
+    def test_claim_holds_the_current_users_lock_while_listing(self):
+        """Another command for this UID can lock the file only after claim exits."""
+        listdir = os.listdir
+        with (self.dir / LOCK_NAME).open("wb") as contender:
+
+            def list_while_locked(directory):
+                # Only an exclusive holder refuses a shared request.
+                with self.assertRaises(BlockingIOError):
+                    fcntl.flock(contender, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                return listdir(directory)
+
+            with patch("os.listdir", side_effect=list_while_locked) as listing:
+                self.assertEqual(
+                    self.claim_in_process(self.prefix), (0, f"claimed {self.prefix}\n")
+                )
+            listing.assert_called_once_with(self.dir)
+            fcntl.flock(contender, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def test_lock_acquisition_errors_refuse_the_command(self):
+        """Failure to open or lock the file reports its path and skips the claim."""
+        path = self.dir / LOCK_NAME
+        for operation, code in (
+            ("os.open", errno.EACCES),
+            ("fcntl.flock", errno.ENOLCK),
+        ):
+            reason = os.strerror(code)
+            with (
+                self.subTest(operation=operation),
+                patch(operation, side_effect=OSError(code, reason)),
+            ):
+                self.assertEqual(
+                    self.claim_in_process(self.prefix),
+                    (2, f"refused: {path} is unwritable: {reason}\n"),
+                )
+                self.assertFalse(self.path("state.md").exists())
 
 
 if __name__ == "__main__":
