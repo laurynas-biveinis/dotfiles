@@ -1,5 +1,6 @@
 """Tests for the inspect-changes reply-handling script, run as a subprocess."""
 
+import errno
 import os
 import shutil
 import tempfile
@@ -128,6 +129,32 @@ class ConfinementTest(RepliesTestCase):
         self.assertEqual(
             read_records(target), [{"label": "P1", "source": "r.json", **PROPOSAL}]
         )
+
+    def test_symlink_loop_is_refused_and_preserved(self):
+        """Both a read before append and a direct write preserve a looping link."""
+        self.put_records("draft-1.jsonl", [FINDING])
+        reply = self.reply("r.json", {"verdict": VERDICT})
+        cases = (
+            (
+                "batch-2.jsonl",
+                ("proposals", self.prefix, "2", reply),
+                f"is unreadable: {os.strerror(errno.ELOOP)}",
+            ),
+            (
+                "verdict-R1-001.json",
+                ("verify-record", self.prefix, "R1-001", reply),
+                f"is unwritable: {os.strerror(errno.ELOOP)}",
+            ),
+        )
+        for suffix, command, reason in cases:
+            with self.subTest(suffix=suffix):
+                path = self.path(suffix)
+                path.symlink_to(path.name)
+                result = self.run_script(*command)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertEqual(result.stdout, f"refused: {path} {reason}\n")
+                self.assertEqual(path.readlink(), Path(path.name))
+        self.assertFalse(self.path("verdicts-1.jsonl").exists())
 
     def test_no_bytecode_is_written(self):
         """The script runs from the dotfiles tree, which a review must not write."""

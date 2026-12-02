@@ -1,6 +1,7 @@
 """Tests for the inspect-changes script's claim command."""
 
 import contextlib
+import errno
 import fcntl
 import os
 import shutil
@@ -10,7 +11,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from inspect_changes_replies_test_utils import SCRIPT, RepliesTestCase
+from inspect_changes_replies_test_utils import SCRIPT, RepliesTestCase, limit_file_size
 
 CLAIMED = "Claimed; the review basis is not written yet.\n"
 LOCK = "/tmp/inspect-changes-.lock"
@@ -106,6 +107,18 @@ class ClaimTest(RepliesTestCase):
             "File name too long\n",
         )
         self.assertEqual(list(self.dir.iterdir()), [])
+
+    def test_failed_placeholder_write_releases_the_topic(self):
+        """A partial state file cannot reserve a topic after a refused claim."""
+        result = self.run_script("claim", self.prefix, preexec_fn=limit_file_size)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(
+            result.stdout,
+            f"refused: {self.prefix}: cannot create {self.path('state.md')}: "
+            f"{os.strerror(errno.EFBIG)}\n",
+        )
+        self.assertEqual(list(self.dir.iterdir()), [])
+        self.assertEqual(self.claim("topic").stdout, f"claimed {self.prefix}\n")
 
     def test_link_at_the_unsuffixed_name_is_suffixed_past(self):
         """A stray link there, leading out or looping, is just a taken name."""

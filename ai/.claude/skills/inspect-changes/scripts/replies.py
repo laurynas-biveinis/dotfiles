@@ -11,7 +11,6 @@ import json
 import os
 import re
 import sys
-import tempfile
 from pathlib import Path
 
 # The script runs from the dotfiles tree, which a review must not write into.
@@ -41,7 +40,9 @@ from review_files import (  # noqa: E402, RUF100  # pylint: disable=wrong-import
     Refusal,
     confined,
     confined_prefix,
+    review_text,
     state_file,
+    write_whole,
 )
 from topic import claim  # noqa: E402, RUF100  # pylint: disable=wrong-import-position
 
@@ -259,29 +260,18 @@ def draft_check(args):
     return 0
 
 
-def write_whole(target, text):
-    """Replace a file's content at once, so no reader sees it half written."""
-    descriptor, temporary = tempfile.mkstemp(dir=target.parent, prefix=target.name)
-    with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-        stream.write(text)
-    os.replace(temporary, target)
-
-
 def read_records(path):
     """Return a JSON Lines review file's records, or none for a new file."""
-    target = Path(path)
-    if not target.exists():
-        return []
     # LF only: json.dumps escapes LF and CR, but not U+2028 and the like, which
     # splitlines() would also split at.
-    lines = target.read_text(encoding="utf-8").split("\n")
+    lines = optional_text(path).split("\n")
     return [json.loads(line) for line in lines if line.strip()]
 
 
 def append_records(path, records):
     """Append records to a JSON Lines review file."""
     target = confined(path)
-    existing = target.read_text(encoding="utf-8") if target.exists() else ""
+    existing = optional_text(target)
     added = "".join(json.dumps(record, ensure_ascii=False) + "\n" for record in records)
     write_whole(target, existing + added)
 
@@ -816,15 +806,15 @@ def severity_tiers(listed, records):
 
 def optional_text(path):
     """Return a file's text, or "" when it does not exist."""
-    return path.read_text(encoding="utf-8") if path.exists() else ""
+    return review_text(path) or ""
 
 
 def required_text(path):
     """Return the text of a file the orchestrator must have written."""
-    try:
-        return path.read_text(encoding="utf-8")
-    except FileNotFoundError:
-        raise Refusal(f"{path} is missing") from None
+    text = review_text(path)
+    if text is None:
+        raise Refusal(f"{path} is missing")
+    return text
 
 
 def logged_limitations(prefix):
@@ -838,7 +828,7 @@ def known_matches(prefix):
     Each pass that re-drafts a tracked defect logs another candidate line, so
     only the first line naming each known entry is listed.
     """
-    if not Path(f"{prefix}-known.md").exists():
+    if review_text(f"{prefix}-known.md", size=0) is None:
         return None
     text = optional_text(Path(f"{prefix}-known-matches.md"))
     first = {}

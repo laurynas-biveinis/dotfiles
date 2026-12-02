@@ -1,5 +1,7 @@
 """Tests for the inspect-changes script's report assembly, run as a subprocess."""
 
+import errno
+import os
 import unittest
 from pathlib import Path
 
@@ -10,6 +12,7 @@ from inspect_changes_replies_test_utils import (
     FINDING,
     VERDICT,
     RepliesTestCase,
+    limit_file_size,
     with_id,
 )
 
@@ -294,6 +297,77 @@ class AssembleTest(AssembleCase):
                 self.assertFalse(report.exists())
                 self.put(suffix, text)
 
+    def test_unreadable_review_file_is_refused(self):
+        """A directory at a required or optional input stops assembly."""
+        self.put("known.md", "")
+        report = Path(self.prefix + ".md")
+        for suffix in (
+            "analyses.jsonl",
+            "scope.txt",
+            "baseline.txt",
+            "summary.md",
+            "limitations.md",
+            "known.md",
+            "known-matches.md",
+        ):
+            with self.subTest(suffix=suffix):
+                path = self.path(suffix)
+                report.unlink(missing_ok=True)
+                path.unlink(missing_ok=True)
+                path.mkdir()
+                result = self.run_script(
+                    "assemble", self.prefix, "--status", "incomplete"
+                )
+                path.rmdir()
+                self.put(suffix, "")
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertEqual(
+                    result.stdout, f"refused: {path} is unreadable: Is a directory\n"
+                )
+                self.assertFalse(report.exists())
+
+    def test_directory_at_report_path_is_refused(self):
+        """Assembly leaves the output directory and its siblings intact."""
+        self.assert_directory_write_refused(
+            Path(self.prefix + ".md"), "assemble", self.prefix, "--status", "converged"
+        )
+
+    def test_partial_report_write_preserves_the_previous_report(self):
+        """A failed temporary write leaves only the previous report."""
+        report = Path(self.prefix + ".md")
+        report.write_text("previous report", encoding="utf-8")
+        before = set(self.dir.iterdir())
+        result = self.run_script(
+            "assemble", self.prefix, "--status", "converged", preexec_fn=limit_file_size
+        )
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(
+            result.stdout,
+            f"refused: {report.resolve()} is unwritable: {os.strerror(errno.EFBIG)}\n",
+        )
+        self.assertEqual(report.read_text(encoding="utf-8"), "previous report")
+        self.assertEqual(set(self.dir.iterdir()), before)
+
+    def test_report_link_requires_a_traversable_destination_parent(self):
+        """A missing component before '..' prevents publication until it exists."""
+        report = Path(self.prefix + ".md")
+        sibling = Path(self.write("sibling.md", "old report"))
+        link_target = Path("missing") / ".." / sibling.name
+        report.symlink_to(link_target)
+        result = self.run_script("assemble", self.prefix, "--status", "converged")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(
+            result.stdout,
+            f"refused: {report} is unwritable: {os.strerror(errno.ENOENT)}\n",
+        )
+        self.assertEqual(report.readlink(), link_target)
+        self.assertEqual(sibling.read_text(encoding="utf-8"), "old report")
+        (self.dir / "missing").mkdir()
+        sibling.unlink()
+        rendered = self.assemble()
+        self.assertEqual(sibling.read_text(encoding="utf-8"), rendered)
+        self.assertEqual(report.readlink(), link_target)
+
     def test_merge_shape_prints_its_fixed_note(self):
         """A merge scope's baseline caveat is a fixed sentence per shape."""
         notes = {
@@ -395,6 +469,32 @@ class KnownMatchesTest(AssembleCase):
     def give_known_findings(self, *known):
         """Write a known-findings snapshot holding one entry per known side."""
         self.put("known.md", "".join(f"- {side} — It writes.\n" for side in known))
+
+    def test_snapshot_must_be_a_regular_file(self):
+        """A readable device cannot stand in for the snapshot."""
+        snapshot = self.path("known.md")
+        snapshot.symlink_to(os.devnull)
+        result = self.run_script("assemble", self.prefix, "--status", "converged")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(
+            result.stdout, f"refused: {snapshot} is unreadable: not a regular file\n"
+        )
+        self.assertEqual(snapshot.readlink(), Path(os.devnull))
+        self.assertFalse(Path(self.prefix + ".md").exists())
+
+    def test_fifo_snapshot_is_refused_without_blocking(self):
+        """A FIFO at an input is refused at once, not waited on."""
+        snapshot = self.path("known.md")
+        os.mkfifo(snapshot)
+        result = self.run_script(
+            "assemble", self.prefix, "--status", "converged", timeout=10
+        )
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(
+            result.stdout, f"refused: {snapshot} is unreadable: not a regular file\n"
+        )
+        self.assertTrue(snapshot.is_fifo())
+        self.assertFalse(Path(self.prefix + ".md").exists())
 
     def test_known_matches_get_a_section_and_a_count(self):
         """Each known entry matched is listed once and counted once."""

@@ -1,6 +1,9 @@
 """Shared fixtures and the subprocess harness for the inspect-changes script tests."""
 
+import errno
 import json
+import os
+import resource
 import shutil
 import subprocess
 import sys
@@ -91,6 +94,11 @@ def with_id(record, finding):
     return {**record, "id": finding}
 
 
+def limit_file_size():
+    """Force the child process to fail after writing one byte to a file."""
+    resource.setrlimit(resource.RLIMIT_FSIZE, (1, 1))
+
+
 class RepliesTestCase(unittest.TestCase):
     """Run the script against reply files in a scratch directory."""
 
@@ -131,12 +139,25 @@ class RepliesTestCase(unittest.TestCase):
         """Write a JSON reply file and return its path."""
         return self.write(name, json.dumps(reply))
 
-    def run_script(self, *args, env=None):
+    def run_script(self, *args, **options):
         """Run the script and return the completed process."""
         return subprocess.run(
             [sys.executable, str(SCRIPT), *args],
             capture_output=True,
             text=True,
             check=False,
-            env=env,
+            **options,
         )
+
+    def assert_directory_write_refused(self, target, *args):
+        """A directory at the target survives, with no partial output beside it."""
+        target.mkdir()
+        before = set(self.dir.iterdir())
+        result = self.run_script(*args)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(
+            result.stdout,
+            f"refused: {target.resolve()} is unwritable: {os.strerror(errno.EISDIR)}\n",
+        )
+        self.assertTrue(target.is_dir())
+        self.assertEqual(set(self.dir.iterdir()), before)

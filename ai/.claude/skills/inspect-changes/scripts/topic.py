@@ -4,7 +4,7 @@ import itertools
 import os
 from pathlib import Path
 
-from review_files import NAME_PREFIX, Refusal, state_file
+from review_files import NAME_PREFIX, Refusal, remove_on_failure, state_file
 
 # A claimed state file is never empty, so the Write tool can Read it first.
 CLAIMED = "Claimed; the review basis is not written yet.\n"
@@ -38,11 +38,13 @@ def claim(args):
     state = state_file(prefix)
     try:
         descriptor = os.open(state, flags, 0o600)
+        with remove_on_failure(state), os.fdopen(
+            descriptor, "w", encoding="utf-8"
+        ) as file:
+            file.write(CLAIMED)
     except OSError as error:
         raise Refusal(
             f"{args.prefix}: cannot create {state}: {error.strerror}"
         ) from None
-    with os.fdopen(descriptor, "w", encoding="utf-8") as file:
-        file.write(CLAIMED)
     print(f"claimed {prefix}")
     return 0

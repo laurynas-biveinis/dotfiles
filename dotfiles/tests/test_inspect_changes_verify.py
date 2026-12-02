@@ -64,6 +64,16 @@ class VerifyRecordTest(VerifyRecordCase):
         self.assertEqual(self.records("verdicts-1.jsonl"), [VERDICT])
         self.assertEqual(self.verdict_copy("R1-001"), VERDICT)
 
+    def test_directory_at_verdict_copy_is_refused(self):
+        """A failed copy leaves the verdict available for retry."""
+        self.assert_directory_write_refused(
+            self.path("verdict-R1-001.json"),
+            "verify-record",
+            self.prefix,
+            "R1-001",
+            self.reply("keep.json", {"verdict": VERDICT}),
+        )
+
     def test_drop_verdict_reports_its_reason(self):
         """A drop needs no keep fields and reports why it dropped."""
         result = self.verify({"verdict": DROP})

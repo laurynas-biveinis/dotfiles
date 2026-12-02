@@ -1,6 +1,9 @@
 """The review files' namespace, the only place the script writes."""
 
 import os
+import stat
+import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 
 NAME_PREFIX = "inspect-changes-"
@@ -17,9 +20,70 @@ class Refusal(Exception):
     """A request that would break the review files' invariants."""
 
 
+def open_nonblocking(path, flags):
+    """Allow the reader to check the file type without waiting for a FIFO writer."""
+    return os.open(path, flags | os.O_NONBLOCK)
+
+
+def review_text(path, size=-1):
+    """Read up to size characters of review text, or return None for a missing file."""
+    try:
+        with open(path, encoding="utf-8", opener=open_nonblocking) as stream:
+            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                raise Refusal(f"{path} is unreadable: not a regular file")
+            return stream.read(size)
+    except FileNotFoundError:
+        return None
+    except OSError as error:
+        raise Refusal(f"{path} is unreadable: {error.strerror}") from None
+
+
+@contextmanager
+def remove_on_failure(path):
+    """Remove a newly created file if writing or publishing it fails."""
+    try:
+        yield
+    except BaseException:
+        Path(path).unlink(missing_ok=True)
+        raise
+
+
+def write_whole(target, text):
+    """Replace the target atomically, removing an unfinished temporary file."""
+    try:
+        descriptor, temporary = tempfile.mkstemp(dir=target.parent, prefix=target.name)
+        with remove_on_failure(temporary):
+            with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+                stream.write(text)
+            os.replace(temporary, target)
+    except OSError as error:
+        raise Refusal(f"{target} is unwritable: {error.strerror}") from None
+
+
+def write_target(path):
+    """Resolve an existing target or a missing filename in a traversable parent."""
+    target = os.fspath(path)
+    while True:
+        try:
+            os.stat(target)
+        except FileNotFoundError:
+            # Check each dangling link's destination as written before realpath
+            # can collapse a missing component followed by '..'.
+            parent = os.path.dirname(target) or "."
+            os.stat(parent)
+            if os.path.islink(target):
+                target = os.path.join(parent, os.readlink(target))
+                continue
+        return Path(os.path.realpath(target))
+
+
 def confined(path):
     """Return the resolved write target, refusing one outside the review files."""
-    return contained(path, Path(path).resolve())
+    try:
+        resolved = write_target(path)
+    except OSError as error:
+        raise Refusal(f"{path} is unwritable: {error.strerror}") from None
+    return contained(path, resolved)
 
 
 def confined_prefix(prefix):

@@ -52,7 +52,8 @@ Reason: <brief summary or the existing stop/abort diagnostic verbatim>
 new findings and no completion limitation occurred. It can still carry kept
 findings: convergence describes the inspection, not whether the code is fixed.
 `not-run` covers Scope's pre-dispatch stops and a failed `claim`; `aborted`
-covers initial-draft or verification retry exhaustion. A report assembled after
+covers initial-draft or verification retry exhaustion and a review file the
+script cannot read or write. A report assembled after
 any of the following is `incomplete`, even if a later draft pass yields no new
 findings:
 
@@ -550,7 +551,13 @@ finding no draft holds was dispatched in
 error: discard that reply, its proposals included, and take Phase 2's IDs from
 the draft file. For a missing assembly input, write it (scope and baseline from
 the values the state file records, the summary per Phase 4) and re-run
-`assemble`. If a later command refuses its prefix, as outside
+`assemble`. Review inputs must be readable regular files, and the script also
+refuses a failed write, including a symlink loop, an unusable link destination
+or a directory at the target. For `refused: <path> is unreadable: <reason>` or
+`refused: <path> is unwritable: <reason>`, preserve the file and any links to
+it, and stop with `Status: aborted`, `Report: none`, and the refusal line
+verbatim in `Reason`.
+If a later command refuses its prefix, as outside
 `/tmp/inspect-changes-*` or for its parent directory, re-run it with the prefix
 printed by `claim`. For a refused `claim`, derive a one-component kebab-case
 slug and claim once more. If that claim is refused too, or any `claim` prints
