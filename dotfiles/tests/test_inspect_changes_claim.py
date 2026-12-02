@@ -94,42 +94,18 @@ class ClaimTest(RepliesTestCase):
         )
         self.assertEqual(list(directory.iterdir()), [])
 
-    def test_slug_under_a_non_directory_is_refused(self):
-        """A prefix whose directory cannot be listed is refused, not a crash."""
-        self.write("inspect-changes-file", "x")
-        causes = {"absent": "No such file or directory", "file": "Not a directory"}
-        for slug, cause in causes.items():
-            with self.subTest(slug=slug):
-                parent = self.dir / f"inspect-changes-{slug}"
-                result = self.claim(f"{slug}/inspect-changes-x")
-                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
-                self.assertEqual(
-                    result.stdout,
-                    f"refused: {parent}/inspect-changes-x: cannot list {parent}: "
-                    f"{cause}\n",
-                )
-
-    @unittest.skipIf(os.geteuid() == 0, "root lists and writes any directory")
-    def test_slug_under_an_unusable_directory_is_refused(self):
-        """An unreadable directory cannot be listed, a read-only one written to."""
-        failures = {
-            "locked": (0, "cannot list {parent}: Permission denied"),
-            "readonly": (
-                0o500,
-                "cannot create {parent}/inspect-changes-x-state.md: Permission denied",
-            ),
-        }
-        for slug, (mode, failure) in failures.items():
-            with self.subTest(slug=slug):
-                parent = self.dir / f"inspect-changes-{slug}"
-                parent.mkdir(mode=mode)
-                self.addCleanup(parent.chmod, 0o700)
-                result = self.claim(f"{slug}/inspect-changes-x")
-                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
-                reason = failure.format(parent=parent)
-                self.assertEqual(
-                    result.stdout, f"refused: {parent}/inspect-changes-x: {reason}\n"
-                )
+    def test_state_file_the_filesystem_rejects_is_refused(self):
+        """A name too long for the filesystem is refused, not a crash."""
+        slug = "a" * 260
+        prefix = self.dir / f"inspect-changes-{slug}"
+        result = self.claim(slug)
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertEqual(
+            result.stdout,
+            f"refused: {prefix}: cannot create {prefix}-state.md: "
+            "File name too long\n",
+        )
+        self.assertEqual(list(self.dir.iterdir()), [])
 
     def test_link_at_the_unsuffixed_name_is_suffixed_past(self):
         """A stray link there, leading out or looping, is just a taken name."""

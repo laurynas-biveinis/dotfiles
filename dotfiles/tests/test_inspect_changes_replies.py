@@ -28,8 +28,32 @@ ANALYSIS = {"id": "R1-001", "body": BODY}
 class ConfinementTest(RepliesTestCase):
     """The script writes only review files under `/tmp/inspect-changes-*`."""
 
-    def test_every_writing_command_refuses_an_escaping_prefix(self):
-        """Neither a plain path, a `..` escape nor a symlink leads a write out."""
+    def assert_prefix_refused(self, prefix, reason):
+        """Every command taking a prefix must refuse it before using review files."""
+        draft = self.reply("draft.json", {"findings": [FINDING]})
+        verdict = self.reply("verdict.json", {"verdict": VERDICT})
+        analysis = self.reply("analysis.json", {"analysis": ANALYSIS})
+        proposal = self.reply("proposal.json", {"proposed_findings": [PROPOSAL]})
+        commands = (
+            ("claim",),
+            ("draft-write", "1", "--reply", draft, "R1-001"),
+            ("verify-record", "R1-001", verdict),
+            ("analysis-record", "R1-001", analysis),
+            ("analysis-skip", "R1-001"),
+            ("pending-analysis",),
+            ("proposals", "2", proposal),
+            ("assemble", "--status", "converged"),
+        )
+        files = set(self.dir.iterdir())
+        for command, *args in commands:
+            with self.subTest(prefix=prefix, command=command):
+                result = self.run_script(command, prefix, *args)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertEqual(result.stdout, f"refused: {reason}\n")
+                self.assertEqual(set(self.dir.iterdir()), files)
+
+    def test_prefix_outside_the_review_files_is_refused(self):
+        """Neither a plain path, a `..` escape nor a symlink leads a command out."""
         outside = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, outside)
         link = self.dir / "inspect-changes-link"
@@ -38,39 +62,60 @@ class ConfinementTest(RepliesTestCase):
         # not; a trailing separator must not make the link that directory.
         final_link = outside / "inspect-changes-y"
         final_link.symlink_to(self.dir / "inspect-changes-x")
-        draft = self.reply("draft.json", {"findings": [FINDING]})
-        verdict = self.reply("verdict.json", {"verdict": VERDICT})
-        analysis = self.reply("analysis.json", {"analysis": ANALYSIS})
-        proposal = self.reply("proposal.json", {"proposed_findings": [PROPOSAL]})
-        prefixes = {
-            "plain": str(outside / "inspect-changes-x"),
-            "dotdot": f"{self.dir}/../../{outside.relative_to('/')}/x",
-            "symlink": str(link / "inspect-changes-x"),
-            "final symlink": str(final_link),
-            "trailing slash": f"{final_link}/",
-            "trailing dot": f"{final_link}/.",
-        }
-        for kind, prefix in prefixes.items():
-            commands = {
-                "claim": ["claim", prefix],
-                "draft-write": ["draft-write", prefix, "1", "--reply", draft, "R1-001"],
-                "verify-record": ["verify-record", prefix, "R1-001", verdict],
-                "analysis-record": ["analysis-record", prefix, "R1-001", analysis],
-                "analysis-skip": ["analysis-skip", prefix, "R1-001"],
-                "proposals": ["proposals", prefix, "2", proposal],
-                "assemble": ["assemble", prefix, "--status", "converged"],
-            }
-            for name, args in commands.items():
-                with self.subTest(kind=kind, command=name):
-                    result = self.run_script(*args)
-                    self.assertEqual(
-                        result.returncode, 2, result.stdout + result.stderr
-                    )
-                    self.assertEqual(
-                        result.stdout,
-                        f"refused: {Path(prefix)} is outside /tmp/inspect-changes-*\n",
-                    )
+        for prefix in (
+            str(outside / "inspect-changes-x"),
+            # The kernel applies `..` after following a `/tmp` link.
+            f"{self.dir}/{os.path.relpath(outside.resolve() / 'x', self.dir.resolve())}",
+            str(link / "inspect-changes-x"),
+            str(final_link),
+            f"{final_link}/",
+            f"{final_link}/.",
+        ):
+            self.assert_prefix_refused(
+                prefix, f"{Path(prefix)} is outside /tmp/inspect-changes-*"
+            )
         self.assertEqual(list(outside.iterdir()), [final_link])
+
+    def test_prefix_requires_an_existing_parent_directory(self):
+        """The filesystem must be able to traverse the parent as supplied."""
+        absent = self.dir / "inspect-changes-absent"
+        regular_file = Path(self.write("inspect-changes-file", "x"))
+        # Searchable, so only its not being a directory refuses it.
+        regular_file.chmod(0o700)
+        loop = self.dir / "inspect-changes-loop"
+        loop.symlink_to(loop)
+        for prefix in (
+            str(absent / "inspect-changes-x"),
+            str(regular_file / "inspect-changes-x"),
+            f"{absent}/inspect-changes-x/",
+            str(absent / ".." / "inspect-changes-topic"),
+            str(regular_file / ".." / "inspect-changes-topic"),
+            str(loop / "inspect-changes-x"),
+        ):
+            path = Path(prefix)
+            self.assert_prefix_refused(
+                prefix, f"{path}: {path.parent} is not a usable directory"
+            )
+
+    @unittest.skipIf(os.geteuid() == 0, "root searches, lists and writes any directory")
+    def test_prefix_under_an_unusable_directory_is_refused(self):
+        """A parent the script cannot reach, list or write in is refused, not a crash."""
+        locked = self.dir / "inspect-changes-locked"
+        (locked / "sub").mkdir(parents=True)
+        locked.chmod(0)
+        self.addCleanup(locked.chmod, 0o700)
+        parents = [locked / "sub", locked]
+        # Each mode lacks exactly one of the bits the parent needs.
+        for mode in (0o300, 0o500, 0o600):
+            parent = self.dir / f"inspect-changes-{mode:o}"
+            parent.mkdir(mode=mode)
+            self.addCleanup(parent.chmod, 0o700)
+            parents.append(parent)
+        for parent in parents:
+            path = parent / "inspect-changes-x"
+            self.assert_prefix_refused(
+                str(path), f"{path}: {parent} is not a usable directory"
+            )
 
     def test_link_between_review_files_is_written_through(self):
         """A review file linking to another is followed, never replaced."""

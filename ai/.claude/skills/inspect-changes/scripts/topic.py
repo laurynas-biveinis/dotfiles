@@ -15,14 +15,8 @@ def claim(args):
     derived = Path(args.prefix)
     if not derived.name.startswith(NAME_PREFIX):
         raise Refusal(f"{args.prefix}: the slug must be one path component")
-    try:
-        listing = os.listdir(derived.parent)
-    except OSError as error:
-        raise Refusal(
-            f"{args.prefix}: cannot list {derived.parent}: {error.strerror}"
-        ) from None
     # `/tmp` may be case-insensitive, so names that differ only in case collide.
-    names = [other.lower() for other in listing]
+    names = [other.lower() for other in os.listdir(derived.parent)]
 
     def taken(name):
         return any(other.startswith(name) for other in names)

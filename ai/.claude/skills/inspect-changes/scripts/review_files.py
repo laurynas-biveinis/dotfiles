@@ -23,13 +23,21 @@ def confined(path):
 
 
 def confined_prefix(prefix):
-    """Refuse a prefix whose files would land outside the review files.
+    """Refuse a prefix outside the review files or with an unusable parent.
 
     Only its directory is resolved: every file is a sibling named after the
     prefix, so whatever already sits at the prefix itself decides nothing.
     """
-    directory, name = os.path.split(prefix)
-    contained(prefix, Path(directory).resolve() / name)
+    path = Path(prefix)
+    directory = path.parent
+    # resolve() applies `..` lexically after a missing or non-directory
+    # component, which the kernel cannot traverse, and raises on a symlink loop
+    # before Python 3.13. os.path.isdir() is false on every OSError.
+    if not os.path.isdir(directory) or not os.access(
+        directory, os.R_OK | os.W_OK | os.X_OK
+    ):
+        raise Refusal(f"{prefix}: {directory} is not a usable directory")
+    contained(prefix, directory.resolve() / path.name)
 
 
 def contained(path, resolved):

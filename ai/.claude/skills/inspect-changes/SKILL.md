@@ -535,30 +535,34 @@ draft findings and proposals for dedup, and experiment requests to run them.
 would break append-only or analyze-once, record a second verdict for a finding,
 record a verdict for a finding no draft holds, record an analysis or skip for a
 finding with no kept verdict, append to a draft whose round already has a
-verdict, write outside `/tmp/inspect-changes-*`, name a malformed finding ID,
-select an entry twice, one already written or one the reply or batch does not
-hold, claim a prefix whose last component does not start with
-`inspect-changes-` or whose directory cannot be used, assemble before the
-scope, baseline or summary file exists, or assemble a `converged` report while
-the limitations file has an entry, the analyses file has a `skipped` or
-provisional record, or a drafted finding has no verdict or a kept one no
-analysis record. Each is an orchestration error to correct, never a reply
+verdict, write outside `/tmp/inspect-changes-*`, use a prefix whose parent
+directory is missing, is a file or cannot be reached, listed or written, name a
+malformed finding ID, select an entry twice, one already written or one the
+reply or batch does not hold, claim a prefix whose last component does not
+start with `inspect-changes-` or whose state file cannot be created, assemble
+before the scope, baseline or summary file exists, or assemble a `converged`
+report while the limitations file has an entry, the analyses file has a
+`skipped` or provisional record, or a drafted finding has no verdict or a kept
+one no analysis record. Each is an orchestration error to correct, never a reply
 outcome. An empty draft pass records nothing, so `assemble` cannot tell whether
 the terminal one ran; running it stays your job. A verdict refused for a
 finding no draft holds was dispatched in
 error: discard that reply, its proposals included, and take Phase 2's IDs from
 the draft file. For a missing assembly input, write it (scope and baseline from
 the values the state file records, the summary per Phase 4) and re-run
-`assemble`. For a refused `claim`, derive a one-component kebab-case slug and
-claim once more. If that claim is refused too, or any `claim` prints neither a
-`claimed` nor a `refused:` line, stop before dispatch with `Status: not-run`,
-`Report: none`, and that output verbatim in `Reason`. For the findings any other
-refusal names, finish their Phase 2 or Phase 3 work, taking the IDs to analyze
-from `pending-analysis`, after which the usual loop decides whether another
-re-draft pass is due. When you write the state file, also write, with Write,
-the printed scope line (the text following `Scope:`) to `<prefix>-scope.txt` and
-the rendered baseline to `<prefix>-baseline.txt`, once; `assemble` reads them
-for the report header, so no shell quoting touches either value.
+`assemble`. If a later command refuses its prefix, as outside
+`/tmp/inspect-changes-*` or for its parent directory, re-run it with the prefix
+printed by `claim`. For a refused `claim`, derive a one-component kebab-case
+slug and claim once more. If that claim is refused too, or any `claim` prints
+neither a `claimed` nor a `refused:` line, stop before dispatch with
+`Status: not-run`, `Report: none`, and that output verbatim in `Reason`. For the
+findings any other refusal names, finish their Phase 2 or Phase 3 work, taking
+the IDs to analyze from `pending-analysis`, after which the usual loop decides
+whether another re-draft pass is due. When you write the state file, also write,
+with Write, the printed scope line (the text following `Scope:`) to
+`<prefix>-scope.txt` and the rendered baseline to `<prefix>-baseline.txt`, once;
+`assemble` reads them for the report header, so no shell quoting touches either
+value.
 
 **Dispatching a sub-step.** Before every dispatch batch, and after it returns
 before consuming any reply, run the

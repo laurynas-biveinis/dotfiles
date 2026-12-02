@@ -952,7 +952,7 @@ def build_parser():
 
 
 def check_arguments(args):
-    """Refuse a prefix outside the review files or a malformed finding ID."""
+    """Refuse a prefix `confined_prefix()` refuses, or a malformed finding ID."""
     if getattr(args, "prefix", None) is not None:
         confined_prefix(args.prefix)
     if getattr(args, "id", None) is not None and not FINDING_ID.fullmatch(args.id):
