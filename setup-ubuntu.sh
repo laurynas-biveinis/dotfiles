@@ -18,7 +18,6 @@ sudo apt install net-tools
 
 # Common
 # Not needed in the minimal install:
-# missing in 25.10: tldr
 sudo apt install manpages-dev binutils libc6-dev software-properties-common \
 	unattended-upgrades screen psmisc man-db htop jq strace lsof stow \
 	git-doc diffutils-doc perl-doc make build-essential gdb binutils-doc cpp \
@@ -67,6 +66,9 @@ sudo apt install libasan5 libstdc++-doc libgfortran-dev
 sudo apt install libc6-dev-i386
 # Not found on AWS EC2
 sudo apt install acpi python3-doc
+# 26.04+: older tealdeer fetches pages from the tldr.sh archive URL, retired
+# in December 2025.
+sudo apt install tealdeer
 # Not named fd by default because fdclone (which I don't use) was first
 sudo ln -sf /usr/bin/fdfind /usr/local/bin/fd
 # So that I can have "gsed" as a GNU Sed on any platform
