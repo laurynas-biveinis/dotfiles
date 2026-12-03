@@ -46,10 +46,10 @@ See the `shell-dev` skill for the portable rules; these are how they land here.
   `setup-macos-git.sh` and `setup-macos-ai.sh` are meant to be run, the rest
   being copy-and-paste sources. That split is recorded intent rather than
   something the files show — `setup-macos.sh` self-declares;
-  `setup-macos-emacs.sh`, `setup-macos-mysql-work.sh` and
-  `setup-macos-python.sh` carry a manual step; and `setup-macos-cpp.sh`,
-  `setup-macos-gh.sh` and `setup-macos-rust.sh` are on the copy-and-paste side
-  by intent alone. `shell-dev`'s per-category shebang
+  `setup-macos-emacs.sh` and `setup-macos-python.sh` carry a manual step; and
+  `setup-macos-cpp.sh`, `setup-macos-gh.sh`, `setup-macos-mysql-work.sh` and
+  `setup-macos-rust.sh` are on the copy-and-paste side by intent alone.
+  `shell-dev`'s per-category shebang
   rules then decide each, with `setup-ubuntu.sh` as the in-repo template for
   the copy-and-paste shape: it carries the `#!/bin/sh`, the `set -eu`, and the
   same "consult and copy and paste" header comment `setup-macos.sh` has. Three
