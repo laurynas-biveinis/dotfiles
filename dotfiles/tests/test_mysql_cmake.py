@@ -213,6 +213,18 @@ done
             "0\n3\n",
         )
 
+    def test_darwin_mariadb_presets_use_homebrew_headers(self):
+        """Release and debug presets pass Homebrew's include path to C and C++."""
+        for preset in ("MARIA108", "MARIA108D"):
+            with self.subTest(preset=preset):
+                arguments = self.run_sourced(
+                    "darwin", f'print -rl -- "${{{preset}[@]}}"'
+                ).splitlines()
+                self.assertIn("-DCMAKE_C_FLAGS=-isystem /stub-brew/include", arguments)
+                self.assertIn(
+                    "-DCMAKE_CXX_FLAGS=-isystem /stub-brew/include", arguments
+                )
+
     def test_linux_compiler_modifiers_select_their_compiler(self):
         """Each Linux compiler modifier selects both its C and C++ compiler."""
         compilers = [("llvm", "clang", "clang++")]

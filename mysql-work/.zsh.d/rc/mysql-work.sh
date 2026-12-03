@@ -382,8 +382,8 @@ mysql_export_environment_helpers() {
         mysql_add_comp_flags "8.0.36" "8.0.36" cxx "-Wno-unused-variable"
 
         declare -a maria_common=(
-            "-DCMAKE_C_FLAGS='-isystem /usr/local/include'"
-            "-DCMAKE_CXX_FLAGS='-isystem /usr/local/include'")
+            "-DCMAKE_C_FLAGS=-isystem $brew/include"
+            "-DCMAKE_CXX_FLAGS=-isystem $brew/include")
 
         # Currently vectordb is only built on macOS. Only recognized starting
         # from 8.0.32, make it version-dependent if that becomes a problem, in
