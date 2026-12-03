@@ -350,7 +350,7 @@ mysql_export_environment_helpers() {
         mysql_add_comp_flags "8.0.46" "8.4.13" "cxx" \
                              "${cxx_new_clang_warnings[@]}"
         # https://bugs.mysql.com/bug.php?id=121385
-        mysql_add_comp_flags "8.0.46" "8.0.46" "cxx" "-Wno-unused-result"
+        mysql_add_comp_flags "8.0.43" "8.0.46" "cxx" "-Wno-unused-result"
         mysql_add_comp_flags "8.4.6" "8.4.13" "cxx" "-Wno-unused-result"
         mysql_add_comp_flags "9.4.0" "26.10.0" "cxx" "-Wno-unused-result"
         # https://bugs.mysql.com/bug.php?id=119238
