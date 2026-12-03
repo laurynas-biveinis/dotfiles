@@ -24,9 +24,8 @@ sudo ln -sf /opt/homebrew/opt/gcc/lib/gcc/current/libgfortran.a \
 /opt/homebrew/opt/perl/bin/cpan DBI
 /opt/homebrew/opt/perl/bin/cpan JSON
 /opt/homebrew/opt/perl/bin/cpan Expect
-# Adjust path only for compilation below. For now I don't need it globally
-export PATH="/opt/homebrew/opt/mysql-client@8.0/bin:$PATH"
-/opt/homebrew/opt/perl/bin/cpan DBD::mysql
+DBD_MYSQL_CONFIG=/opt/homebrew/opt/mysql-client@8.0/bin/mysql_config \
+	/opt/homebrew/opt/perl/bin/cpan DBD::mysql
 
 # Python
 mkdir ~/vilniusdb
