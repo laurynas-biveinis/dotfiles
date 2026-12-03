@@ -49,10 +49,27 @@
 ;; a font panel popup in macOS Emacs, which I never use.
 (global-unset-key (kbd "s-t"))
 
+(require 'exec-path-from-shell)
+(add-to-list 'exec-path-from-shell-variables "LANG")
+(exec-path-from-shell-initialize)
+
 ;;; woman
-;; Integrate `woman' with macOS Xcode better by adding the missing man paths.
 (require 'woman)
 
+(with-temp-buffer
+  (let ((status (call-process "/usr/bin/manpath" nil '(t nil) nil "-q")))
+    (if-let* (((equal status 0))
+              (paths (split-string (string-remove-suffix "\n" (buffer-string))
+                                   path-separator t)))
+        ;; WoMan treats the double slash in gnubin//man as a fresh path root.
+        (setq woman-manpath
+              (seq-uniq (append (woman-manpath-add-locales
+                                 (mapcar #'expand-file-name paths))
+                                woman-manpath)))
+      (display-warning
+       'dotfiles (format "No manual path from manpath -q (exit %s)" status)))))
+
+;; macOS manpath splits Xcode directory names containing spaces.
 (defun dotfiles--get-xcode-man-paths ()
   "Return the list of existing Xcode-managed man directories."
   (let* ((lines (process-lines-ignore-status "xcode-select" "--show-manpaths"))
@@ -67,10 +84,6 @@
 
 (dolist (path (dotfiles--get-xcode-man-paths))
   (add-to-list 'woman-manpath path))
-
-(require 'exec-path-from-shell)
-(add-to-list 'exec-path-from-shell-variables "LANG")
-(exec-path-from-shell-initialize)
 
 ;; Fix native compilation warnings: "Warning (comp): ld: warning: -undefined
 ;; dynamic_lookup may not work with chained fixups"
