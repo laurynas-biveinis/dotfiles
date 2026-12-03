@@ -460,6 +460,11 @@ def verdict_copy_path(prefix, finding):
     return f"{prefix}-verdict-{finding}.json"
 
 
+def analyses_path(prefix):
+    """Return the path to the review's analyses file."""
+    return f"{prefix}-analyses.jsonl"
+
+
 def verify_record(args):
     """Validate a verifier reply and append its verdict to the round's file."""
     drafted = read_records(round_file(args.prefix, "draft", round_of(args.id)))
@@ -561,7 +566,7 @@ def analysis_body(finding, reply):
 
 def analysis_records(prefix):
     """Return the analyses file's records."""
-    return read_records(f"{prefix}-analyses.jsonl")
+    return read_records(analyses_path(prefix))
 
 
 def analyzed_ids(prefix):
@@ -615,7 +620,7 @@ def analysis_record(args):
     reply = read_reply(args.reply)
     if args.provisional:
         reply = provisional_view(reply)
-    analyses = f"{args.prefix}-analyses.jsonl"
+    analyses = analyses_path(args.prefix)
     body = analysis_body(args.id, reply)
     reply, requests_count, note, fell_back = checked_analysis(args.id, reply, body)
     routed = describe_routed(reply, requests_count) + note
@@ -650,7 +655,7 @@ def analysis_skip(args):
     """Mark a finding's analysis as skipped (retry exhaustion or a cap stop)."""
     require_pending(args.prefix, args.id)
     record = {"kind": "skipped", "id": args.id}
-    append_records(f"{args.prefix}-analyses.jsonl", [record])
+    append_records(analyses_path(args.prefix), [record])
     print(f"{args.id}: analysis skipped")
     return 0
 
