@@ -33,7 +33,7 @@ Your invocation prompt supplies:
 - The **round index `N`** for this pass. The top-level may run this step several
   times over the same scope (independent re-draft passes) and hands out a fresh
   `N` each time. Use `N` as the round index for every `R<N>-<NNN>` ID you
-  assign. If no `N` is given, treat it as `1`.
+  assign.
 - The **scope** as a Git command to run (e.g. `git diff --staged`, `git diff`,
   `git show HEAD`, or a user-specified range as the endpoint diff
   `git diff A..B`). Run it to see the changes to review.
