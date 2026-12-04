@@ -41,19 +41,13 @@ See the `shell-dev` skill for the portable rules; these are how they land here.
   them otherwise. That is also why `zsh/.p10k.zsh` stays 644 despite its `.zsh`
   extension: an excluded path is dropped from super-linter's file list before
   any validator runs.
-- The default-to-Bash rule freezes the `#!/bin/zsh` set, but migrating out of
-  Zsh is a per-file decision, not one target for all of `ZSH_ROOT_FILES`: only
-  `setup-macos-git.sh` and `setup-macos-ai.sh` are meant to be run, the rest
-  being copy-and-paste sources. That split is recorded intent rather than
-  something the files show — `setup-macos.sh` self-declares;
-  `setup-macos-emacs.sh` and `setup-macos-python.sh` carry a manual step; and
-  `setup-macos-cpp.sh`, `setup-macos-gh.sh`, `setup-macos-mysql-work.sh` and
-  `setup-macos-rust.sh` are on the copy-and-paste side by intent alone.
-  `shell-dev`'s per-category shebang
-  rules then decide each, with `setup-ubuntu.sh` as the in-repo template for
-  the copy-and-paste shape: it carries the `#!/bin/sh`, the `set -eu`, and the
-  same "consult and copy and paste" header comment `setup-macos.sh` has. Three
-  local caveats:
+- The default-to-Bash rule freezes the `#!/bin/zsh` set. When migrating a
+  `ZSH_ROOT_FILES` entry, apply `shell-dev`'s shebang rules for its intended
+  use. Only `setup-macos-git.sh` and `setup-macos-ai.sh` are meant to be run.
+  The remaining entries are copy-and-paste sources and lack a header comment
+  documenting that intent. Use `setup-ubuntu.sh` as their migration template.
+  It uses `#!/bin/sh`, `set -eu`, and the same "consult and copy and paste"
+  header comment as `setup-macos.sh`. Three local caveats:
   - the shebang alone buys nothing here, since the file must also move from
     `ZSH_ROOT_FILES` into `SHELL_FILES` for `bash -n` and `shellcheck -x`
     (super-linter re-routes on its own);
