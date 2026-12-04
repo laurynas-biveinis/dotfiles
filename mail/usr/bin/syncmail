@@ -6,7 +6,7 @@ set -euo pipefail
 if pgrep -x "Emacs" >/dev/null; then
 	if emacsclient -e '(and (featurep (quote mu4e)) (memq mu4e--update-timer timer-list) t)' |
 		grep -qx t; then
-		echo "mu4e's update timer is active - skipping sync"
+		echo "mu4e's update timer is active - skipping sync at $(date)"
 		exit 0
 	fi
 fi

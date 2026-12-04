@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 
 SYNCMAIL = Path(__file__).resolve().parents[2] / "mail/usr/bin/syncmail"
+SYNCED = ["mbsync -a", "Mail sync completed at test-date!"]
 
 
 class SyncmailTest(unittest.TestCase):
@@ -17,6 +18,7 @@ class SyncmailTest(unittest.TestCase):
         self.stub_dir = tempfile.mkdtemp(prefix="syncmail-test-")
         self.addCleanup(shutil.rmtree, self.stub_dir)
         for name, body in {
+            "date": "echo test-date",
             "pgrep": "exit 0",
             "emacsclient": (
                 'exec emacs -Q --batch --eval "$SYNCMAIL_TEST_SETUP" '
@@ -29,8 +31,8 @@ class SyncmailTest(unittest.TestCase):
             stub.chmod(0o755)
 
     def run_syncmail(self, setup):
-        """Run syncmail against Emacs state from SETUP; return it and mbsync calls."""
-        result = subprocess.run(
+        """Run syncmail against Emacs state from SETUP and return the result."""
+        return subprocess.run(
             [SYNCMAIL],
             env={
                 **os.environ,
@@ -42,26 +44,24 @@ class SyncmailTest(unittest.TestCase):
             capture_output=True,
             text=True,
         )
-        calls = result.stdout.splitlines()
-        return result, [line for line in calls if line.startswith("mbsync ")]
 
     def test_only_an_active_mu4e_update_timer_skips_sync(self):
         """Only an active mu4e update timer skips sync."""
-        for setup, expected_calls in (
-            ('(get-buffer-create "mu4e-autotask.el")', ["mbsync -a"]),
+        for setup, expected_output in (
+            ('(get-buffer-create "mu4e-autotask.el")', SYNCED),
             (
                 (
                     "(progn (provide 'mu4e) (setq mu4e--update-timer nil)"
                     ' (get-buffer-create " *mu4e-server*"))'
                 ),
-                ["mbsync -a"],
+                SYNCED,
             ),
             (
                 (
                     "(progn (provide 'mu4e)"
                     " (setq mu4e--update-timer (run-at-time 600 600 #'ignore)))"
                 ),
-                [],
+                ["mu4e's update timer is active - skipping sync at test-date"],
             ),
             (
                 (
@@ -69,19 +69,19 @@ class SyncmailTest(unittest.TestCase):
                     " (setq mu4e--update-timer (run-at-time 600 600 #'ignore))"
                     " (cancel-timer mu4e--update-timer))"
                 ),
-                ["mbsync -a"],
+                SYNCED,
             ),
         ):
             with self.subTest(setup=setup):
-                result, calls = self.run_syncmail(setup)
+                result = self.run_syncmail(setup)
                 self.assertEqual(result.stderr, "")
-                self.assertEqual(calls, expected_calls)
+                self.assertEqual(result.stdout.splitlines(), expected_output)
 
     def test_missing_mu4e_update_timer(self):
         """A mu4e without its private update timer variable syncs and says so."""
-        result, calls = self.run_syncmail("(provide 'mu4e)")
+        result = self.run_syncmail("(provide 'mu4e)")
         self.assertIn("mu4e--update-timer", result.stderr)
-        self.assertEqual(calls, ["mbsync -a"])
+        self.assertEqual(result.stdout.splitlines(), SYNCED)
 
 
 if __name__ == "__main__":
