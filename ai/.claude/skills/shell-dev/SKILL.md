@@ -74,7 +74,11 @@ every file.
   login shell, so Zsh reads `/etc/zshenv` and `~/.zshenv` and nothing else,
   never `.zprofile`, `.zshrc`, or `.zlogin`. Prefer Bash otherwise.
 - Scripts meant as copy-and-paste references, rather than to run, use
-  `#!/bin/sh` with `set -eu`, unless they are Zsh-specific.
+  `#!/bin/sh` with `set -eu`, unless they are Zsh-specific. For commands
+  people may paste into Zsh (the default login shell on macOS), put comments
+  on their own lines outside any multi-line command and leave them out of the
+  paste: `INTERACTIVE_COMMENTS` is off by default, so interactive Zsh parses
+  `#` and the text after it as shell input wherever it appears.
 - Files that are sourced rather than executed never run their shebang; it only
   tells shellcheck and `shfmt` which dialect to parse. Pick the narrowest
   dialect the body conforms to, not the shell that sources the file:
