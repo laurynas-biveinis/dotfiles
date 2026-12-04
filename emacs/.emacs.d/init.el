@@ -64,15 +64,12 @@
 (message "Optional features:\n")
 (message "- Zettelkasten: %S" my-zettelkasten-p)
 
-;; Load optional system-specific library and setup system-specific things that
-;; must be setup before main setup. All of these must exist and their absence
-;; would be a fatal error.
-(without-remote-files
-  (load (expand-file-name
-         (cond ((eq system-type 'windows-nt) "nt-emacs-cygwin")
-               ((eq system-type 'gnu/linux) "linux")
-               ((eq system-type 'darwin) "darwin"))
-         user-emacs-directory)))
+;; The main setup depends on settings from the platform library.
+(when-let* ((library (pcase system-type
+                       ('gnu/linux "linux")
+                       ('darwin "darwin"))))
+  (without-remote-files
+    (load (expand-file-name library user-emacs-directory))))
 
 ;; Load the main setup
 (require 'my-setup)
