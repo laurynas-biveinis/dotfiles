@@ -67,10 +67,6 @@ themselves."
 (setq iedit-toggle-key-default (kbd "<f6>"))
 (require 'iedit)
 
-;; `grab-mac-link'
-(require 'grab-mac-link)
-(setq grab-mac-link-dwim-favourite-app 'safari)
-
 ;;; Indentation
 
 ;; Indentation can only insert spaces by default. If this ever

@@ -40,6 +40,9 @@
 
 (dotfiles--ensure-optional-packages '(exec-path-from-shell grab-mac-link))
 
+(require 'grab-mac-link)
+(setq grab-mac-link-dwim-favourite-app 'safari)
+
 ;; The right option modifier is used by the keyboard layout third level instead.
 (setq mac-right-option-modifier nil)
 (setq mac-command-modifier 'super)
