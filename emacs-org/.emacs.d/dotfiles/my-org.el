@@ -327,7 +327,6 @@ event of an error or nonlocal exit."
 ;;; `org-roam'
 (when my-zettelkasten-p
   (progn
-    (setq org-roam-database-connector 'sqlite-builtin)
     (setq org-roam-mode-sections
           (list #'org-roam-backlinks-section #'org-roam-reflinks-section
                 #'org-roam-unlinked-references-section))
