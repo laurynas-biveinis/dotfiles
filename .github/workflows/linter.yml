@@ -38,8 +38,10 @@ jobs:
           # external-sources=true; kept as insurance because a repo-local
           # .shellcheckrc would replace that template, and to match check.sh.
           SHELLCHECK_OPTS: "--exclude=SC1071 -x"
-          # Exclude: elpa (third-party), .venv (virtual env), and three files
-          # shfmt would reformat (mysql-work.sh, .p10k.zsh, .zshrc).
+          # Exclude elpa (third-party), .venv (virtual env), the two files
+          # that keep their own formatting (.p10k.zsh and .zshrc), and
+          # mysql-work.sh, whose two-name for loops this image's shfmt 3.14.1
+          # cannot parse. check.sh still format-checks it with a newer shfmt.
           # Editing this regex has consequences elsewhere: check.sh's
           # SUPER_LINTER_EXCLUDES mirrors it for both the mode and the Python
           # query; biome.json's files.includes repeats its elpa and .venv

@@ -23,8 +23,10 @@ See the `shell-dev` skill for the portable rules; these are how they land here.
 - Backstopped by CI only: `mysql-work/README.md` and `aerospike/README.md` are
   the tracked Markdown files CI's markdownlint lints and `./check.sh` does not.
   It runs the other way for `zsh -n`, which CI has no counterpart for.
-- Format-checked nowhere: the three `FILTER_REGEX_EXCLUDE`'d shell paths and
-  the `*/.zsh.d/functions/*` autoload bodies.
+- Formatting checks skip `zsh/.zshrc`, `zsh/.p10k.zsh`, and the
+  `*/.zsh.d/functions/*` autoload bodies. CI also excludes
+  `mysql-work/.zsh.d/rc/mysql-work.sh`, whose two-name `for` loops CI's `shfmt`
+  cannot parse; `./check.sh` format-checks it.
   All except `zsh/.p10k.zsh` get a syntax check from
   `./check.sh`; no checker sees `zsh/.p10k.zsh`.
 - Super-linter (`.github/workflows/linter.yml`) lints by denylist, so it picks
@@ -73,12 +75,9 @@ See the `shell-dev` skill for the portable rules; these are how they land here.
   `*/.zsh.d/{env,rc}/*`, `zsh/.zsh.d/paths`, and `zsh/.p10k.zsh`.
   The Git and Emacs hooks have POSIX bodies and `#!/bin/sh` shebangs. The
   `#!/bin/zsh` ones are `zsh/.zshenv`, `zsh/.zsh.d/paths`,
-  `wakatime/.zsh.d/rc/wakatime.zsh`, and `mysql-work/.zsh.d/rc/mysql-work.sh`;
-  of those only `mysql-work.sh` needs a `FILTER_REGEX_EXCLUDE` entry, and the
-  reason is that `shfmt` would reformat it (4-space indentation to tabs), not
-  its name — `shfmt` takes the dialect from the shebang whatever the file is
-  called, and parses its Zsh-only expansions fine. `zsh/.p10k.zsh` is wizard
-  output, stays 644, and is excluded for the same formatting reason.
+  `wakatime/.zsh.d/rc/wakatime.zsh`, and `mysql-work/.zsh.d/rc/mysql-work.sh`.
+  `shfmt` takes the dialect from the shebang even for files ending in `.sh`.
+  `zsh/.p10k.zsh` keeps the wizard's formatting and mode 644.
   `mysql-work/.zsh.d/rc/mysql-work.sh` confines its startup `nounset` to an
   anonymous function with `local_options`: its former top-level `set -o` lines
   leaked into the interactive shell, broke P10K, and let `errexit` close the

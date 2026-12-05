@@ -13,8 +13,8 @@ export ASDF_PYTHON_VERSION="${ASDF_PYTHON_VERSION:-system}"
 # The rule these lists follow: derive the file set where an extension and a
 # location decide membership, name it where a shebang decides it. A shebang
 # grep would derive those too, so naming is a choice and not a necessity: a
-# derived ZSH_FILES could not reuse SUPER_LINTER_EXCLUDES, since mysql-work.sh
-# is excluded there and required here, so it would cost a second partial
+# derived ZSH_FILES could not reuse SUPER_LINTER_EXCLUDES, since .zshrc is
+# excluded there and required here, so it would cost a second partial
 # mirror of FILTER_REGEX_EXCLUDE; SHELL_FILES is a multi-term set difference
 # rather than one grep. Derived: the Markdown, workflow, biome, jscpd and
 # Emacs Lisp stages, and the .py half of PYTHON_FILES. MODE_PATHSPECS is both,
@@ -98,6 +98,7 @@ readonly ZSH_NON_ROOT_FILES=(
 	git/usr/bin/gitrmworktree
 	mail/usr/bin/reviewsyncmail
 	mail/usr/bin/syncmail
+	mysql-work/.zsh.d/rc/mysql-work.sh
 	mysql-work/usr/bin/fetchworksrc
 	mysql-work/usr/bin/gca
 	mysql-work/usr/bin/patch2testlist
@@ -118,13 +119,12 @@ readonly ZSH_NON_ROOT_FILES=(
 readonly ZSH_SCRIPT_FILES=(
 	"${ZSH_ROOT_FILES[@]}"
 	"${ZSH_NON_ROOT_FILES[@]}"
-	mysql-work/.zsh.d/rc/mysql-work.sh
 	zsh/.zshrc
 )
 
 # Everything zsh -n covers. Autoload bodies are identified by directory, so
 # new ones join automatically. CI does not see autoload bodies and excludes
-# mysql-work.sh and .zshrc; this is their only check.
+# .zshrc; this is their only check.
 # ShellCheck refuses Zsh (SC1071), and shfmt's Zsh support is partial, so this
 # is the only check using Zsh's own grammar.
 readonly ZSH_FILES=(
@@ -133,16 +133,17 @@ readonly ZSH_FILES=(
 )
 
 # shfmt reads the shebang and handles Zsh too. The non-root list omits
-# mysql-work.sh and .zshrc, which CI also excludes because shfmt would
-# reformat them.
+# .zshrc to preserve its formatting, matching CI. It keeps mysql-work.sh,
+# which CI excludes only because its shfmt cannot parse the file.
 readonly SHFMT_FILES=(
 	"${SHELL_FILES[@]}"
 	"${ZSH_ROOT_FILES[@]}"
 	"${ZSH_NON_ROOT_FILES[@]}"
 )
 
-# The five FILTER_REGEX_EXCLUDE alternatives, as pathspecs: elpa/
-# (third-party), .venv/ (virtual env), and the three files shfmt would reformat.
+# The FILTER_REGEX_EXCLUDE alternatives as pathspecs cover elpa/ (third-party),
+# .venv/ (virtual env), the two files that keep their own formatting, and
+# mysql-work.sh, which CI's shfmt cannot parse.
 # Super-linter drops these from its file list before any validator runs, so it
 # demands nothing of them. Both derivations below mirror it from here, so the
 # regex has one counterpart in this file rather than two partial ones. The

@@ -51,64 +51,64 @@ autoload mysql_relink_openssl
 autoload mysql_unlink_googletest
 
 mysql_export_build_defaults() {
-    # The default build type for mysql_build if not in a build dir and no build
-    # type was passed
-    export MY_DEFAULT_BUILD_TYPE="debug"
-    # The prefix for the build directories
-    export MY_BUILD_DIR_PREFIX="_build-"
+	# The default build type for mysql_build if not in a build dir and no
+	# build type was passed
+	export MY_DEFAULT_BUILD_TYPE="debug"
+	# The prefix for the build directories
+	export MY_BUILD_DIR_PREFIX="_build-"
 }
 
 # Enable when developing
 mysql_validate_version() {
-    declare -r version="$1"
-    if ! [[ $version == <0-999>.<0-999>.<0-999> ]]; then
-        >&2 echo "Invalid version $version." \
-             "Expected format X.Y.Z, each part below 1000"
-        return 1
-    fi
-    return 0
+	declare -r version="$1"
+	if ! [[ $version == <0-999>.<0-999>.<0-999> ]]; then
+		>&2 echo "Invalid version $version." \
+			"Expected format X.Y.Z, each part below 1000"
+		return 1
+	fi
+	return 0
 }
 
 # Enable when developing
 mysql_validate_compiler_flag_type() {
-    declare -r type="$1"
-    if ! [[ $type == (c|cxx|cxx_debug|cxx_release) ]]; then
-        >&2 echo \
-             "Invalid flag type $type. Can be one of c, cxx, cxx_debug, cxx_release"
-        return 1
-    fi
-    return 0
+	declare -r type="$1"
+	if ! [[ $type == (c|cxx|cxx_debug|cxx_release) ]]; then
+		>&2 echo \
+			"Invalid flag type $type. Can be one of c, cxx, cxx_debug, cxx_release"
+		return 1
+	fi
+	return 0
 }
 
 # Sets REPLY to X.Y.Z as an integer that orders like is-at-least, so that
 # version comparisons are plain arithmetic. Needs each part below 1000, which
 # mysql_validate_version enforces.
 mysql_version_number() {
-    declare -r -a parts=("${(@s:.:)1}")
-    REPLY=$(( parts[1] * 1000000 + parts[2] * 1000 + parts[3] ))
+	declare -r -a parts=("${(@s:.:)1}")
+	REPLY=$((parts[1] * 1000000 + parts[2] * 1000 + parts[3]))
 }
 
 # Validates the start $2, end $3 and type $4 of a flag registration, the type
 # with validator function $1, and sets REPLY to its "start-end:type" key with
 # start and end as mysql_version_number integers.
 mysql_flag_key() {
-    declare -r type_validator="$1"
-    shift
-    if ! mysql_validate_version "$1" || ! mysql_validate_version "$2"; then
-        return 1
-    fi
-    mysql_version_number "$1"
-    declare -r -i start_number=$REPLY
-    mysql_version_number "$2"
-    declare -r -i end_number=$REPLY
-    if (( start_number > end_number )); then
-        >&2 echo "Start $1 cannot be higher than end $2"
-        return 1
-    fi
-    if ! "$type_validator" "$3"; then
-        return 1
-    fi
-    REPLY="${start_number}-${end_number}:$3"
+	declare -r type_validator="$1"
+	shift
+	if ! mysql_validate_version "$1" || ! mysql_validate_version "$2"; then
+		return 1
+	fi
+	mysql_version_number "$1"
+	declare -r -i start_number=$REPLY
+	mysql_version_number "$2"
+	declare -r -i end_number=$REPLY
+	if ((start_number > end_number)); then
+		>&2 echo "Start $1 cannot be higher than end $2"
+		return 1
+	fi
+	if ! "$type_validator" "$3"; then
+		return 1
+	fi
+	REPLY="${start_number}-${end_number}:$3"
 }
 
 # Registers compiler flags for the inclusive version range [start, end].
@@ -117,140 +117,140 @@ mysql_flag_key() {
 # one only when every supported version between them needs the flags too, as
 # a build or the triggering source code shows; otherwise keep them separate.
 mysql_add_comp_flags() {
-    declare REPLY
-    if ! mysql_flag_key mysql_validate_compiler_flag_type "$@"; then
-        return 1
-    fi
-    declare -r key=$REPLY
-    if [[ -n "${comp_flags[$key]:-}" ]]; then
-        >&2 echo "Attempt to overwrite flags for $1-$2:$3"
-    fi
-    shift 3
-    comp_flags[$key]="$*"
-    return 0
+	declare REPLY
+	if ! mysql_flag_key mysql_validate_compiler_flag_type "$@"; then
+		return 1
+	fi
+	declare -r key=$REPLY
+	if [[ -n "${comp_flags[$key]:-}" ]]; then
+		>&2 echo "Attempt to overwrite flags for $1-$2:$3"
+	fi
+	shift 3
+	comp_flags[$key]="$*"
+	return 0
 }
 
 # Sets reply to the flags among the $3... key/value pairs whose range covers
 # version $1 and whose type covers type $2.
 mysql_select_flags() {
-    declare REPLY
-    mysql_version_number "$1"
-    declare -r -i version_number=$REPLY
-    declare -r type="$2"
-    shift 2
-    reply=()
-    declare range flags range_flag_type
-    for range flags in "$@"; do
-        range_flag_type=${range##*:}
-        # A flag type also covers its underscore-suffixed variants.
-        if (( ${range%%-*} <= version_number &&
-                  version_number <= ${${range#*-}%%:*} )) &&
-               { [[ "$type" == "$range_flag_type" ]] ||
-                     [[ "$type" == "$range_flag_type"_* ]]; }; then
-            reply+=("$flags")
-        fi
-    done
+	declare REPLY
+	mysql_version_number "$1"
+	declare -r -i version_number=$REPLY
+	declare -r type="$2"
+	shift 2
+	reply=()
+	declare range flags range_flag_type
+	for range flags in "$@"; do
+		range_flag_type=${range##*:}
+		# A flag type also covers its underscore-suffixed variants.
+		if ((${range%%-*} <= version_number &&
+			version_number <= ${${range#*-}%%:*})) &&
+				{ [[ "$type" == "$range_flag_type" ]] ||
+					[[ "$type" == "$range_flag_type"_* ]]; }; then
+			reply+=("$flags")
+		fi
+	done
 }
 
 # Validates version $2 and, with validator function $1, type $3, then sets
 # caller-local REPLY to the flags among the $4... key/value pairs selected for
 # them, or to empty on failure.
 mysql_get_flags() {
-    REPLY=
-    if ! mysql_validate_version "$2" || ! "$1" "$3"; then
-        return 1
-    fi
-    shift
-    declare -a reply
-    mysql_select_flags "$@"
-    REPLY="${(j: :)reply}"
+	REPLY=
+	if ! mysql_validate_version "$2" || ! "$1" "$3"; then
+		return 1
+	fi
+	shift
+	declare -a reply
+	mysql_select_flags "$@"
+	REPLY="${(j: :)reply}"
 }
 
 mysql_get_comp_flags() {
-    mysql_get_flags mysql_validate_compiler_flag_type "$1" "$2" \
-                    "${(@kv)comp_flags}"
+	mysql_get_flags mysql_validate_compiler_flag_type "$1" "$2" \
+		"${(@kv)comp_flags}"
 }
 
 # Enable when developing
 mysql_validate_cmake_flag_type() {
-    declare -r type="$1"
-    if ! [[ $type == (any|any_debug|any_release) ]]; then
-        >&2 echo \
-             "Invalid flag type $type. Can be one of any, any_debug, any_release"
-        return 1
-    fi
-    return 0
+	declare -r type="$1"
+	if ! [[ $type == (any|any_debug|any_release) ]]; then
+		>&2 echo \
+			"Invalid flag type $type. Can be one of any, any_debug, any_release"
+		return 1
+	fi
+	return 0
 }
 
 # Registers CMake flags for the inclusive version range [start, end], under
 # the failure and range rules above mysql_add_comp_flags.
 mysql_add_cmake_flags() {
-    declare REPLY
-    if ! mysql_flag_key mysql_validate_cmake_flag_type "$@"; then
-        return 1
-    fi
-    declare -r key=$REPLY
-    if [[ ! -v cmake_flags[$key] ]]; then
-        cmake_flags[$key]=""
-    fi
-    shift 3
-    cmake_flags[$key]+=" $@"
-    return 0
+	declare REPLY
+	if ! mysql_flag_key mysql_validate_cmake_flag_type "$@"; then
+		return 1
+	fi
+	declare -r key=$REPLY
+	if [[ ! -v cmake_flags[$key] ]]; then
+		cmake_flags[$key]=""
+	fi
+	shift 3
+	cmake_flags[$key]+=" $@"
+	return 0
 }
 
 mysql_get_cmake_flags() {
-    mysql_get_flags mysql_validate_cmake_flag_type "$1" "$2" \
-                    "${(@kv)cmake_flags}"
+	mysql_get_flags mysql_validate_cmake_flag_type "$1" "$2" \
+		"${(@kv)cmake_flags}"
 }
 
 # Exports array $1 holding the remaining arguments, for a computed name, which
 # export NAME=(...) cannot assign. typeset -gax precedes set -A because
 # startup's warn_create_global would flag set -A creating the export.
 mysql_export_array() {
-    typeset -gax "$1"
-    set -A "$1" "${@[2,-1]}"
+	typeset -gax "$1"
+	set -A "$1" "${@[2,-1]}"
 }
 
 # Exports MY<version digits>[D|B] per build type among debug, release and
 # benchmark, built from the caller's myd, myr and myb.
 mysql_export_version() {
-    declare -r version=$1
-    shift
-    declare REPLY flag_type cmake_var build_type name
-    declare -a compiler_args=()
-    for flag_type cmake_var in c C_FLAGS cxx CXX_FLAGS \
-             cxx_debug CXX_FLAGS_DEBUG cxx_release CXX_FLAGS_RELEASE; do
-        mysql_get_comp_flags "$version" "$flag_type"
-        compiler_args+=("-DCMAKE_$cmake_var=$REPLY")
-    done
-    declare -a cmake_args
-    for build_type in "$@"; do
-        name=MY${version//./}
-        case $build_type in
-            debug)
-                name+=D
-                flag_type=any_debug
-                cmake_args=("${myd[@]}")
-                ;;
-            release)
-                flag_type=any_release
-                cmake_args=("${myr[@]}")
-                ;;
-            benchmark)
-                name+=B
-                flag_type=any_release
-                cmake_args=("${myb[@]}")
-                ;;
-            *)
-                >&2 echo "Invalid build type $build_type." \
-                     "Can be one of debug, release, benchmark"
-                continue
-                ;;
-        esac
-        mysql_get_cmake_flags "$version" "$flag_type"
-        cmake_args+=(${=REPLY})
-        mysql_export_array "$name" "${cmake_args[@]}" "${compiler_args[@]}"
-    done
+	declare -r version=$1
+	shift
+	declare REPLY flag_type cmake_var build_type name
+	declare -a compiler_args=()
+	for flag_type cmake_var in c C_FLAGS cxx CXX_FLAGS \
+		cxx_debug CXX_FLAGS_DEBUG cxx_release CXX_FLAGS_RELEASE; do
+		mysql_get_comp_flags "$version" "$flag_type"
+		compiler_args+=("-DCMAKE_$cmake_var=$REPLY")
+	done
+	declare -a cmake_args
+	for build_type in "$@"; do
+		name=MY${version//./}
+		case $build_type in
+		debug)
+			name+=D
+			flag_type=any_debug
+			cmake_args=("${myd[@]}")
+			;;
+		release)
+			flag_type=any_release
+			cmake_args=("${myr[@]}")
+			;;
+		benchmark)
+			name+=B
+			flag_type=any_release
+			cmake_args=("${myb[@]}")
+			;;
+		*)
+			>&2 echo "Invalid build type $build_type." \
+				"Can be one of debug, release, benchmark"
+			continue
+			;;
+		esac
+		mysql_get_cmake_flags "$version" "$flag_type"
+		cmake_args+=(${=REPLY})
+		mysql_export_array "$name" "${cmake_args[@]}" "${compiler_args[@]}"
+	done
 }
 
 # Ignores the exit status of its mysql_add_*_flags registrations, as
@@ -258,387 +258,398 @@ mysql_export_version() {
 # already reported on stderr at every shell start, and returning early would
 # leave all later exports unset.
 mysql_export_environment_helpers() {
-    declare -gA comp_flags=()
-    declare -gA cmake_flags=()
+	declare -gA comp_flags=()
+	declare -gA cmake_flags=()
 
-    declare -r min_version="8.0.18"
-    declare -r max_version="26.10.0"
-    # The newest versions with compiler presets, which the loops below generate
-    # on both platforms.
-    declare -ri newest_llvm=21 newest_gcc=14
-    declare -i v
+	declare -r min_version="8.0.18"
+	declare -r max_version="26.10.0"
+	# The newest versions with compiler presets, which the loops below
+	# generate on both platforms.
+	declare -ri newest_llvm=21 newest_gcc=14
+	declare -i v
 
-    # Platform-specific stuff, both building blocks and complete user variables
-    if [[ $OSTYPE == darwin* ]]; then
-        if (( ! $+commands[brew] )); then
-            >&2 echo "brew not found on PATH"
-            return 1
-        fi
-        declare -r brew=${commands[brew]:h:h}
-        declare -r brew_opt="$brew/opt"
-        if [[ $CPUTYPE == arm64 ]]; then
-            # Workaround https://bugs.mysql.com/bug.php?id=113047 (MTR test
-            # main.derived_limit fails with small cost differences) and
-            # https://bugs.mysql.com/bug.php?id=113048 (MTR test
-            # gis.gis_bugs_crashes fails with a result difference)
-            mysql_add_comp_flags "8.1.0" "8.2.0" "cxx" "-ffp-contract=off"
-            mysql_add_comp_flags "8.0.18" "8.0.35" "cxx" "-ffp-contract=off"
-            # Workaround https://perconadev.atlassian.net/browse/PS-9034 (MyRocks
-            # configuration failure on Linux virtualized on M1 Mac)
-            declare -a fb_common=("-DROCKSDB_BUILD_ARCH=armv8.1-a+crypto")
-            export MY8030_MAX_CORE_DUMP_FLAGS=(
-                "-DWITH_DEVELOPER_ENTITLEMENTS=ON")
-        else
-            declare -a fb_common=()
-            export MY8030_MAX_CORE_DUMP_FLAGS=()
-        fi
-        declare -a cmake_release=()
-        # Homebrew's openssl is OpenSSL 4, which ssl.cmake rejects before
-        # 26.10.0. Through 8.0.28 ssl.cmake hints an unversioned keg on either
-        # CPU, so pin openssl@1.1 (below). 8.0.29-8.1.0 hint openssl@1.1, but
-        # homebrew-core no longer ships it, so from 8.0.33 pin openssl@3 through
-        # WITH_SSL rather than OPENSSL_ROOT_DIR: a path there is ssl.cmake's
-        # custom mode, which copies the dylibs and the openssl CLI into the
-        # build tree once as MTR's my_openssl. Without it MTR runs a hard-coded
-        # openssl@1.1 CLI up to 8.1.0 and Homebrew's OpenSSL 4 one after.
-        mysql_add_cmake_flags "8.0.33" "26.7.0" "any" \
-                              "-DWITH_SSL=$brew_opt/openssl@3"
-        # CMake rejects system FIDO with that non-system SSL once the FIDO
-        # server plugin (WebAuthn from 8.2.0) or client plugins are on. 9.7.4
-        # turns WebAuthn on by default, and Percona's default LDAP plugin turns
-        # client plugins on. Homebrew's libfido2 links OpenSSL 4 anyway.
-        mysql_add_cmake_flags "9.7.4" "9.7.4" "any" "-DWITH_FIDO=bundled"
-        declare -a ps_common=("-DWITH_FIDO=bundled")
-        # https://bugs.mysql.com/bug.php?id=117299
-        # scheduler_perf_dependencies-t.cc @param
-        mysql_add_comp_flags "26.7.0" "26.10.0" "cxx" "-Wno-documentation"
-        # Bug 119246's -Wnonnull fires only once NDEBUG compiles out the
-        # assert(false) before return nullptr, so suppress it in release builds.
-        # https://bugs.mysql.com/bug.php?id=119246
-        mysql_add_comp_flags "8.0.32" "9.6.0" "cxx_release" "-Wno-nonnull"
-        mysql_add_comp_flags "9.0.0" "9.0.1" "cxx" "-Wno-unused-lambda-capture"
-        # https://bugs.mysql.com/bug.php?id=117299
-        # harness filesystem.h: empty @throws
-        # LLVM 23: variable_length_integers.h @tparam
-        mysql_add_comp_flags "8.4.9" "8.4.13" "cxx" "-Wno-documentation"
-        # The cxx -Wno-unknown-warning-option below makes libmysql's C++ probe
-        # accept -Wmissing-profile, which clang lacks, and add
-        # -Wno-missing-profile to the C file api_test.c, where -Werror rejects
-        # it. Keep this range equal to that flag's.
-        # https://bugs.mysql.com/bug.php?id=120650
-        mysql_add_comp_flags "8.0.46" "8.4.13" "c" \
-                             "-Wno-unknown-warning-option"
-        # https://bugs.mysql.com/bug.php?id=120650
-        # LLVM 23: pars0grm.cc yynerrs
-        mysql_add_comp_flags "8.0.46" "26.10.0" "cxx" \
-                             "-Wno-unused-but-set-variable"
-        declare -a -r cxx_new_clang_warnings=(
-            # https://bugs.mysql.com/bug.php?id=120653
-            "-Wno-format"
-            "-Wno-missing-format-attribute"
-            # https://bugs.mysql.com/bug.php?id=119239
-            "-Wno-uninitialized-const-pointer"
-            # https://bugs.mysql.com/bug.php?id=119242
-            "-Wno-conditional-uninitialized"
-            "-Wno-unnecessary-virtual-specifier"
-            # Some of warning options missing in LLVM 18
-            "-Wno-unknown-warning-option"
-        )
-        mysql_add_comp_flags "8.0.46" "8.4.13" "cxx" \
-                             "${cxx_new_clang_warnings[@]}"
-        # https://bugs.mysql.com/bug.php?id=121385
-        mysql_add_comp_flags "8.0.43" "8.0.46" "cxx" "-Wno-unused-result"
-        mysql_add_comp_flags "8.4.6" "8.4.13" "cxx" "-Wno-unused-result"
-        mysql_add_comp_flags "9.4.0" "26.10.0" "cxx" "-Wno-unused-result"
-        # https://bugs.mysql.com/bug.php?id=119238
-        mysql_add_comp_flags "8.0.44" "8.0.46" "cxx" \
-                             "-Wno-invalid-specialization"
-        mysql_add_cmake_flags "8.0.18" "8.0.18" "any" \
-                              "-DWITH_ZSTD=bundled" "-DWITH_PROTOBUF=bundled"
-        mysql_add_cmake_flags "8.0.18" "8.0.28" "any" \
-                              "-DWITH_SSL=$brew_opt/openssl@1.1" \
-                              "-DWITH_ICU=$brew_opt/icu4c"
-        declare -a -r cxx_old_source_clang_warnings=(
-            "-Wno-shadow-field" "-Wno-unqualified-std-cast-call"
-            "-Wno-deprecated-copy-with-dtor" "-Wno-bitwise-instead-of-logical"
-            "-Wno-unused-label"
-            # LLVM 14:
-            "-Wno-error=unused-variable" "-Wno-error=missing-noreturn"
-            "-Wno-error=extra-semi"
-            # LLVM 14 RocksDB:
-            "-Wno-error=invalid-offsetof"
-            "-Wno-error=conditional-uninitialized"
-            # LLVM 17:
-            "-Wno-error=implicit-const-int-float-conversion"
-        )
-        mysql_add_comp_flags "8.0.18" "8.0.28" cxx \
-                             "${cxx_old_source_clang_warnings[@]}"
-        mysql_add_comp_flags "8.0.31" "8.0.31" cxx "-Wno-deprecated-declarations"
-        mysql_add_comp_flags "8.0.32" "8.0.34" cxx \
-                             "-Wno-unused-but-set-variable" \
-                             "-Wno-deprecated-copy-with-dtor"
-        mysql_add_comp_flags "8.0.36" "8.0.36" cxx "-Wno-unused-variable"
+	# Platform-specific stuff, both building blocks and complete user
+	# variables
+	if [[ $OSTYPE == darwin* ]]; then
+		if ((! $+commands[brew])); then
+			>&2 echo "brew not found on PATH"
+			return 1
+		fi
+		declare -r brew=${commands[brew]:h:h}
+		declare -r brew_opt="$brew/opt"
+		if [[ $CPUTYPE == arm64 ]]; then
+			# Workaround https://bugs.mysql.com/bug.php?id=113047
+			# (MTR test main.derived_limit fails with small cost
+			# differences) and
+			# https://bugs.mysql.com/bug.php?id=113048 (MTR test
+			# gis.gis_bugs_crashes fails with a result difference)
+			mysql_add_comp_flags "8.1.0" "8.2.0" "cxx" "-ffp-contract=off"
+			mysql_add_comp_flags "8.0.18" "8.0.35" "cxx" "-ffp-contract=off"
+			# Workaround
+			# https://perconadev.atlassian.net/browse/PS-9034
+			# (MyRocks configuration failure on Linux virtualized on
+			# M1 Mac)
+			declare -a fb_common=("-DROCKSDB_BUILD_ARCH=armv8.1-a+crypto")
+			export MY8030_MAX_CORE_DUMP_FLAGS=(
+				"-DWITH_DEVELOPER_ENTITLEMENTS=ON")
+		else
+			declare -a fb_common=()
+			export MY8030_MAX_CORE_DUMP_FLAGS=()
+		fi
+		declare -a cmake_release=()
+		# Homebrew's openssl is OpenSSL 4, which ssl.cmake rejects
+		# before 26.10.0. Through 8.0.28 ssl.cmake hints an unversioned
+		# keg on either CPU, so pin openssl@1.1 (below). 8.0.29-8.1.0
+		# hint openssl@1.1, but homebrew-core no longer ships it, so
+		# from 8.0.33 pin openssl@3 through WITH_SSL rather than
+		# OPENSSL_ROOT_DIR: a path there is ssl.cmake's custom mode,
+		# which copies the dylibs and the openssl CLI into the build
+		# tree once as MTR's my_openssl. Without it MTR runs a
+		# hard-coded openssl@1.1 CLI up to 8.1.0 and Homebrew's OpenSSL
+		# 4 one after.
+		mysql_add_cmake_flags "8.0.33" "26.7.0" "any" \
+			"-DWITH_SSL=$brew_opt/openssl@3"
+		# CMake rejects system FIDO with that non-system SSL once the
+		# FIDO server plugin (WebAuthn from 8.2.0) or client plugins are
+		# on. 9.7.4 turns WebAuthn on by default, and Percona's default
+		# LDAP plugin turns client plugins on. Homebrew's libfido2 links
+		# OpenSSL 4 anyway.
+		mysql_add_cmake_flags "9.7.4" "9.7.4" "any" "-DWITH_FIDO=bundled"
+		declare -a ps_common=("-DWITH_FIDO=bundled")
+		# https://bugs.mysql.com/bug.php?id=117299
+		# scheduler_perf_dependencies-t.cc @param
+		mysql_add_comp_flags "26.7.0" "26.10.0" "cxx" "-Wno-documentation"
+		# Bug 119246's -Wnonnull fires only once NDEBUG compiles out the
+		# assert(false) before return nullptr, so suppress it in release
+		# builds.
+		# https://bugs.mysql.com/bug.php?id=119246
+		mysql_add_comp_flags "8.0.32" "9.6.0" "cxx_release" "-Wno-nonnull"
+		mysql_add_comp_flags "9.0.0" "9.0.1" "cxx" "-Wno-unused-lambda-capture"
+		# https://bugs.mysql.com/bug.php?id=117299
+		# harness filesystem.h: empty @throws
+		# LLVM 23: variable_length_integers.h @tparam
+		mysql_add_comp_flags "8.4.9" "8.4.13" "cxx" "-Wno-documentation"
+		# The cxx -Wno-unknown-warning-option below makes libmysql's C++
+		# probe accept -Wmissing-profile, which clang lacks, and add
+		# -Wno-missing-profile to the C file api_test.c, where -Werror
+		# rejects it. Keep this range equal to that flag's.
+		# https://bugs.mysql.com/bug.php?id=120650
+		mysql_add_comp_flags "8.0.46" "8.4.13" "c" \
+			"-Wno-unknown-warning-option"
+		# https://bugs.mysql.com/bug.php?id=120650
+		# LLVM 23: pars0grm.cc yynerrs
+		mysql_add_comp_flags "8.0.46" "26.10.0" "cxx" \
+			"-Wno-unused-but-set-variable"
+		declare -a -r cxx_new_clang_warnings=(
+			# https://bugs.mysql.com/bug.php?id=120653
+			"-Wno-format"
+			"-Wno-missing-format-attribute"
+			# https://bugs.mysql.com/bug.php?id=119239
+			"-Wno-uninitialized-const-pointer"
+			# https://bugs.mysql.com/bug.php?id=119242
+			"-Wno-conditional-uninitialized"
+			"-Wno-unnecessary-virtual-specifier"
+			# Some of warning options missing in LLVM 18
+			"-Wno-unknown-warning-option"
+		)
+		mysql_add_comp_flags "8.0.46" "8.4.13" "cxx" \
+			"${cxx_new_clang_warnings[@]}"
+		# https://bugs.mysql.com/bug.php?id=121385
+		mysql_add_comp_flags "8.0.43" "8.0.46" "cxx" "-Wno-unused-result"
+		mysql_add_comp_flags "8.4.6" "8.4.13" "cxx" "-Wno-unused-result"
+		mysql_add_comp_flags "9.4.0" "26.10.0" "cxx" "-Wno-unused-result"
+		# https://bugs.mysql.com/bug.php?id=119238
+		mysql_add_comp_flags "8.0.44" "8.0.46" "cxx" \
+			"-Wno-invalid-specialization"
+		mysql_add_cmake_flags "8.0.18" "8.0.18" "any" \
+			"-DWITH_ZSTD=bundled" "-DWITH_PROTOBUF=bundled"
+		mysql_add_cmake_flags "8.0.18" "8.0.28" "any" \
+			"-DWITH_SSL=$brew_opt/openssl@1.1" \
+			"-DWITH_ICU=$brew_opt/icu4c"
+		declare -a -r cxx_old_source_clang_warnings=(
+			"-Wno-shadow-field" "-Wno-unqualified-std-cast-call"
+			"-Wno-deprecated-copy-with-dtor" "-Wno-bitwise-instead-of-logical"
+			"-Wno-unused-label"
+			# LLVM 14:
+			"-Wno-error=unused-variable" "-Wno-error=missing-noreturn"
+			"-Wno-error=extra-semi"
+			# LLVM 14 RocksDB:
+			"-Wno-error=invalid-offsetof"
+			"-Wno-error=conditional-uninitialized"
+			# LLVM 17:
+			"-Wno-error=implicit-const-int-float-conversion"
+		)
+		mysql_add_comp_flags "8.0.18" "8.0.28" cxx \
+			"${cxx_old_source_clang_warnings[@]}"
+		mysql_add_comp_flags "8.0.31" "8.0.31" cxx "-Wno-deprecated-declarations"
+		mysql_add_comp_flags "8.0.32" "8.0.34" cxx \
+			"-Wno-unused-but-set-variable" \
+			"-Wno-deprecated-copy-with-dtor"
+		mysql_add_comp_flags "8.0.36" "8.0.36" cxx "-Wno-unused-variable"
 
-        declare -a maria_common=(
-            "-DCMAKE_C_FLAGS=-isystem $brew/include"
-            "-DCMAKE_CXX_FLAGS=-isystem $brew/include")
+		declare -a maria_common=(
+			"-DCMAKE_C_FLAGS=-isystem $brew/include"
+			"-DCMAKE_CXX_FLAGS=-isystem $brew/include")
 
-        # Currently vectordb is only built on macOS. Only recognized starting
-        # from 8.0.32, make it version-dependent if that becomes a problem, in
-        # which case adjust the platform-specific fb_common values
-        fb_common+=("-DWITH_FB_VECTORDB=ON"
-                    "-DWITH_OPENMP=$brew_opt/libomp"
-                    "-DWITH_OPENBLAS=$brew_opt/openblas")
+		# Currently vectordb is only built on macOS. Only recognized
+		# starting from 8.0.32, make it version-dependent if that
+		# becomes a problem, in which case adjust the platform-specific
+		# fb_common values
+		fb_common+=("-DWITH_FB_VECTORDB=ON"
+			"-DWITH_OPENMP=$brew_opt/libomp"
+			"-DWITH_OPENBLAS=$brew_opt/openblas")
 
-        export MYCLANG12=("-DCMAKE_C_COMPILER=$brew_opt/llvm@12/bin/clang"
-                          "-DCMAKE_CXX_COMPILER=$brew_opt/llvm@12/bin/clang++")
-        export MYCLANG13=("-DCMAKE_C_COMPILER=$brew_opt/llvm@13/bin/clang"
-                          "-DCMAKE_CXX_COMPILER=$brew_opt/llvm@13/bin/clang++")
-        # CMAKE_AR settings below workaround
-        # https://bugs.mysql.com/bug.php?id=113113 (Build failure with Homebrew
-        # LLVM 14-17 on macOS). Remove the workaround when 8.4.4 and 9.2.0 are
-        # the oldest supported versions.
-        for (( v = 14; v <= newest_llvm; ++v )); do
-            mysql_export_array "MYCLANG$v" \
-                "-DCMAKE_C_COMPILER=$brew_opt/llvm@$v/bin/clang" \
-                "-DCMAKE_CXX_COMPILER=$brew_opt/llvm@$v/bin/clang++" \
-                "-DCMAKE_AR=$brew_opt/llvm@$v/bin/llvm-ar"
-        done
-        export MYCLANG=("-DCMAKE_C_COMPILER=$brew_opt/llvm/bin/clang"
-                        "-DCMAKE_CXX_COMPILER=$brew_opt/llvm/bin/clang++"
-                        "-DCMAKE_AR=$brew_opt/llvm/bin/llvm-ar")
-        declare -r gcc_prefix="$brew/bin/"
+		export MYCLANG12=("-DCMAKE_C_COMPILER=$brew_opt/llvm@12/bin/clang"
+			"-DCMAKE_CXX_COMPILER=$brew_opt/llvm@12/bin/clang++")
+		export MYCLANG13=("-DCMAKE_C_COMPILER=$brew_opt/llvm@13/bin/clang"
+			"-DCMAKE_CXX_COMPILER=$brew_opt/llvm@13/bin/clang++")
+		# CMAKE_AR settings below workaround
+		# https://bugs.mysql.com/bug.php?id=113113 (Build failure with
+		# Homebrew LLVM 14-17 on macOS). Remove the workaround when
+		# 8.4.4 and 9.2.0 are the oldest supported versions.
+		for ((v = 14; v <= newest_llvm; ++v)); do
+			mysql_export_array "MYCLANG$v" \
+				"-DCMAKE_C_COMPILER=$brew_opt/llvm@$v/bin/clang" \
+				"-DCMAKE_CXX_COMPILER=$brew_opt/llvm@$v/bin/clang++" \
+				"-DCMAKE_AR=$brew_opt/llvm@$v/bin/llvm-ar"
+		done
+		export MYCLANG=("-DCMAKE_C_COMPILER=$brew_opt/llvm/bin/clang"
+			"-DCMAKE_CXX_COMPILER=$brew_opt/llvm/bin/clang++"
+			"-DCMAKE_AR=$brew_opt/llvm/bin/llvm-ar")
+		declare -r gcc_prefix="$brew/bin/"
 
-        declare -r emd_libdir="$brew_opt/libeatmydata/lib/"
-        export MTR_EMD=(
-            "--mysqld-env=DYLD_LIBRARY_PATH=$emd_libdir"
-            "--mysqld-env=DYLD_FORCE_FLAT_NAMESPACE=1"
-            "--mysqld-env=DYLD_INSERT_LIBRARIES=$emd_libdir/libeatmydata.dylib")
-    else
-        # Linux-only because of https://bugs.mysql.com/bug.php?id=115471
-        declare -a cmake_release=("-DWITH_LTO=ON")
-        # FIXME(laurynas): convert all warning -Wno- to -Wno-error=
-        mysql_add_comp_flags "8.0.18" "8.0.28" cxx "-Wno-unused-label"
-        # FIXME(laurynas): fix in fb-mysql?
-        mysql_add_comp_flags "8.0.18" "8.0.35" cxx \
-                             "-Wno-error=ignored-attributes"
-        declare -a maria_common=()
-        declare -a ps_common=()
-        if [[ $CPUTYPE == aarch64 ]]; then
-            # Workaround https://perconadev.atlassian.net/browse/PS-9034 (MyRocks
-            # configuration failure on Linux virtualized on M1 Mac)
-            declare -a fb_common=("-DROCKSDB_BUILD_ARCH=armv8.1-a+crypto")
-        else
-            declare -a fb_common=()
-        fi
+		declare -r emd_libdir="$brew_opt/libeatmydata/lib/"
+		export MTR_EMD=(
+			"--mysqld-env=DYLD_LIBRARY_PATH=$emd_libdir"
+			"--mysqld-env=DYLD_FORCE_FLAT_NAMESPACE=1"
+			"--mysqld-env=DYLD_INSERT_LIBRARIES=$emd_libdir/libeatmydata.dylib")
+	else
+		# Linux-only because of https://bugs.mysql.com/bug.php?id=115471
+		declare -a cmake_release=("-DWITH_LTO=ON")
+		# FIXME(laurynas): convert all warning -Wno- to -Wno-error=
+		mysql_add_comp_flags "8.0.18" "8.0.28" cxx "-Wno-unused-label"
+		# FIXME(laurynas): fix in fb-mysql?
+		mysql_add_comp_flags "8.0.18" "8.0.35" cxx \
+			"-Wno-error=ignored-attributes"
+		declare -a maria_common=()
+		declare -a ps_common=()
+		if [[ $CPUTYPE == aarch64 ]]; then
+			# Workaround
+			# https://perconadev.atlassian.net/browse/PS-9034
+			# (MyRocks configuration failure on Linux virtualized on
+			# M1 Mac)
+			declare -a fb_common=("-DROCKSDB_BUILD_ARCH=armv8.1-a+crypto")
+		else
+			declare -a fb_common=()
+		fi
 
-        export MY8030_MAX_CORE_DUMP_FLAGS=()
-        for (( v = 12; v <= newest_llvm; ++v )); do
-            mysql_export_array "MYCLANG$v" "-DCMAKE_C_COMPILER=clang-$v" \
-                "-DCMAKE_CXX_COMPILER=clang++-$v"
-        done
-        export MYCLANG=("-DCMAKE_C_COMPILER=clang"
-                        "-DCMAKE_CXX_COMPILER=clang++")
-        declare -r gcc_prefix=
+		export MY8030_MAX_CORE_DUMP_FLAGS=()
+		for ((v = 12; v <= newest_llvm; ++v)); do
+			mysql_export_array "MYCLANG$v" "-DCMAKE_C_COMPILER=clang-$v" \
+				"-DCMAKE_CXX_COMPILER=clang++-$v"
+		done
+		export MYCLANG=("-DCMAKE_C_COMPILER=clang"
+			"-DCMAKE_CXX_COMPILER=clang++")
+		declare -r gcc_prefix=
 
-        # FIXME(laurynas): incorrect for aarch64
-        export MTR_EMD=(
-            "--mysqld-env=LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libeatmydata.so")
-    fi
+		# FIXME(laurynas): incorrect for aarch64
+		export MTR_EMD=(
+			"--mysqld-env=LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libeatmydata.so")
+	fi
 
-    # Platform-independent helpers
+	# Platform-independent helpers
 
-    for (( v = 11; v <= newest_gcc; ++v )); do
-        mysql_export_array "MYGCC$v" "-DCMAKE_C_COMPILER=${gcc_prefix}gcc-$v" \
-            "-DCMAKE_CXX_COMPILER=${gcc_prefix}g++-$v"
-    done
-    export MYSAN=("-DWITH_ASAN=ON" "-DWITH_ASAN_SCOPE=ON" "-DWITH_UBSAN=ON")
+	for ((v = 11; v <= newest_gcc; ++v)); do
+		mysql_export_array "MYGCC$v" "-DCMAKE_C_COMPILER=${gcc_prefix}gcc-$v" \
+			"-DCMAKE_CXX_COMPILER=${gcc_prefix}g++-$v"
+	done
+	export MYSAN=("-DWITH_ASAN=ON" "-DWITH_ASAN_SCOPE=ON" "-DWITH_UBSAN=ON")
 
-    # Common building blocks
+	# Common building blocks
 
-    mysql_add_comp_flags "${min_version}" "${max_version}" "cxx" "-g"
-    mysql_add_comp_flags "${min_version}" "${max_version}" "cxx_release" \
-                         "-O2" "-DNDEBUG"
+	mysql_add_comp_flags "${min_version}" "${max_version}" "cxx" "-g"
+	mysql_add_comp_flags "${min_version}" "${max_version}" "cxx_release" \
+		"-O2" "-DNDEBUG"
 
-    declare -a -r cmake_common=("-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"
-                                "-DFORCE_UNSUPPORTED_COMPILER=ON")
-    cmake_release+=("${cmake_common[@]}" "-DBUILD_CONFIG=mysql_release"
-                    "-DCMAKE_BUILD_TYPE=Release")
-    declare -a -r cmake_debug=("${cmake_common[@]}" "-DCMAKE_BUILD_TYPE=Debug"
-                               "-DWITH_DEBUG=ON" "-DMYSQL_MAINTAINER_MODE=ON")
+	declare -a -r cmake_common=("-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"
+		"-DFORCE_UNSUPPORTED_COMPILER=ON")
+	cmake_release+=("${cmake_common[@]}" "-DBUILD_CONFIG=mysql_release"
+		"-DCMAKE_BUILD_TYPE=Release")
+	declare -a -r cmake_debug=("${cmake_common[@]}" "-DCMAKE_BUILD_TYPE=Debug"
+		"-DWITH_DEBUG=ON" "-DMYSQL_MAINTAINER_MODE=ON")
 
-    declare -a -r my=("-DWITH_SYSTEM_LIBS=ON"
-                      "-DWITH_NDBCLUSTER_STORAGE_ENGINE=OFF")
-    declare -a -r myd=("${cmake_debug[@]}" "${my[@]}")
-    declare -a -r myr=("${cmake_release[@]}" "${my[@]}"
-                       "-DMYSQL_MAINTAINER_MODE=ON")
-    declare -a -r myb=("${cmake_release[@]}" "${my[@]}" "-DWITH_UNIT_TESTS=OFF")
+	declare -a -r my=("-DWITH_SYSTEM_LIBS=ON"
+		"-DWITH_NDBCLUSTER_STORAGE_ENGINE=OFF")
+	declare -a -r myd=("${cmake_debug[@]}" "${my[@]}")
+	declare -a -r myr=("${cmake_release[@]}" "${my[@]}"
+		"-DMYSQL_MAINTAINER_MODE=ON")
+	declare -a -r myb=("${cmake_release[@]}" "${my[@]}" "-DWITH_UNIT_TESTS=OFF")
 
-    # Workaround Facebook tooling incompatibility with git worktrees
-    fb_common+=("-DMYSQL_GITHASH=0" "-DMYSQL_GITDATE=2100-02-29"
-                "-DROCKSDB_GITHASH=0" "-DROCKSDB_GITDATE=2100-02-29")
+	# Workaround Facebook tooling incompatibility with git worktrees
+	fb_common+=("-DMYSQL_GITHASH=0" "-DMYSQL_GITDATE=2100-02-29"
+		"-DROCKSDB_GITHASH=0" "-DROCKSDB_GITDATE=2100-02-29")
 
-    maria_common+=("-DPLUGIN_MROONGA=NO" "-DPLUGIN_CONNECT=NO")
+	maria_common+=("-DPLUGIN_MROONGA=NO" "-DPLUGIN_CONNECT=NO")
 
-    # Version-specific building blocks, descending order
+	# Version-specific building blocks, descending order
 
-    mysql_add_cmake_flags "8.0.33" "${max_version}" any \
-                          "-DFORCE_COLORED_OUTPUT=ON"
+	mysql_add_cmake_flags "8.0.33" "${max_version}" any \
+		"-DFORCE_COLORED_OUTPUT=ON"
 
-    # Workaround https://bugs.mysql.com/bug.php?id=117299 (ddl0bulk.h:236:15:
-    # error: parameter 'prebuilt' not found in the function declaration
-    # [-Werror,-Wdocumentation])
-    mysql_add_comp_flags "8.4.5" "8.4.5" cxx "-Wno-documentation"
-    mysql_add_comp_flags "9.0.0" "9.2.0" cxx "-Wno-documentation"
+	# Workaround https://bugs.mysql.com/bug.php?id=117299
+	# (ddl0bulk.h:236:15: error: parameter 'prebuilt' not found in the
+	# function declaration [-Werror,-Wdocumentation])
+	mysql_add_comp_flags "8.4.5" "8.4.5" cxx "-Wno-documentation"
+	mysql_add_comp_flags "9.0.0" "9.2.0" cxx "-Wno-documentation"
 
-    mysql_add_comp_flags "9.1.0" "9.1.0" cxx "-Wno-unused-const-variable"
+	mysql_add_comp_flags "9.1.0" "9.1.0" cxx "-Wno-unused-const-variable"
 
-    mysql_add_comp_flags "8.4.3" "8.4.3" cxx "-Wno-unused-const-variable"
+	mysql_add_comp_flags "8.4.3" "8.4.3" cxx "-Wno-unused-const-variable"
 
-    mysql_add_cmake_flags "8.0.18" "8.2.0" any \
-                          "-DDOWNLOAD_BOOST=ON" \
-                          "-DWITH_BOOST=~/vilniusdb/mysql-boost/"
+	mysql_add_cmake_flags "8.0.18" "8.2.0" any \
+		"-DDOWNLOAD_BOOST=ON" \
+		"-DWITH_BOOST=~/vilniusdb/mysql-boost/"
 
-    mysql_add_cmake_flags "8.0.32" "8.0.36" any "-DWITH_UNIT_TESTS=OFF"
+	mysql_add_cmake_flags "8.0.32" "8.0.36" any "-DWITH_UNIT_TESTS=OFF"
 
-    mysql_add_cmake_flags "8.0.33" "8.0.33" any "-DWITH_RAPIDJSON=bundled"
+	mysql_add_cmake_flags "8.0.33" "8.0.33" any "-DWITH_RAPIDJSON=bundled"
 
-    mysql_add_comp_flags "8.0.28" "8.0.29" cxx_debug \
-                         "-Wno-deprecated-declarations"
+	mysql_add_comp_flags "8.0.28" "8.0.29" cxx_debug \
+		"-Wno-deprecated-declarations"
 
-    mysql_add_cmake_flags "8.0.27" "8.0.28" any "-DWITH_FIDO=bundled"
+	mysql_add_cmake_flags "8.0.27" "8.0.28" any "-DWITH_FIDO=bundled"
 
-    mysql_add_comp_flags "8.0.18" "8.0.28" cxx_debug \
-                         "-Wno-unknown-warning-option" \
-                         "-Wno-unused-but-set-variable" \
-                         "-Wno-discarded-qualifiers"
+	mysql_add_comp_flags "8.0.18" "8.0.28" cxx_debug \
+		"-Wno-unknown-warning-option" \
+		"-Wno-unused-but-set-variable" \
+		"-Wno-discarded-qualifiers"
 
-    mysql_add_cmake_flags "8.0.18" "8.0.28" "any" \
-                          "-DWITH_RAPIDJSON=bundled" "-DWITH_LZ4=bundled"
+	mysql_add_cmake_flags "8.0.18" "8.0.28" "any" \
+		"-DWITH_RAPIDJSON=bundled" "-DWITH_LZ4=bundled"
 
-    declare -a -r fb8028_extra=("-DWITH_UNIT_TESTS=OFF")
+	declare -a -r fb8028_extra=("-DWITH_UNIT_TESTS=OFF")
 
-    mysql_add_cmake_flags "8.0.26" "8.0.26" any "-DENABLE_DOWNLOADS=ON"
-    mysql_add_cmake_flags "8.0.26" "8.0.26" any_debug "-DDEBUG_EXTNAME=OFF"
+	mysql_add_cmake_flags "8.0.26" "8.0.26" any "-DENABLE_DOWNLOADS=ON"
+	mysql_add_cmake_flags "8.0.26" "8.0.26" any_debug "-DDEBUG_EXTNAME=OFF"
 
-    mysql_add_comp_flags "8.0.18" "8.0.18" cxx \
-                         "-Wno-deprecated-declarations" \
-                         "-Wno-unused-result" \
-                         "-Wno-range-loop-construct" \
-                         "-Wno-non-c-typedef-for-linkage"
+	mysql_add_comp_flags "8.0.18" "8.0.18" cxx \
+		"-Wno-deprecated-declarations" \
+		"-Wno-unused-result" \
+		"-Wno-range-loop-construct" \
+		"-Wno-non-c-typedef-for-linkage"
 
-    # Paydirt!
+	# Paydirt!
 
-    mysql_export_version 26.10.0 debug release
-    mysql_export_version 26.7.0 debug release
-    mysql_export_version 9.7.4 debug release
-    mysql_export_version 9.7.2 debug release
-    mysql_export_version 9.7.1 debug release
-    mysql_export_version 9.7.0 debug release
-    mysql_export_version 9.6.0 debug release
-    mysql_export_version 9.5.0 debug release
-    mysql_export_version 9.4.0 debug release
-    mysql_export_version 9.3.0 debug release
-    mysql_export_version 9.2.0 debug release
-    mysql_export_version 9.1.0 debug release
-    mysql_export_version 9.0.1 debug release
-    mysql_export_version 9.0.0 debug release
-    mysql_export_version 8.4.13 debug release
-    mysql_export_version 8.4.11 debug release
-    mysql_export_version 8.4.9 debug release
-    mysql_export_version 8.4.8 debug release
-    mysql_export_version 8.4.7 debug release
-    mysql_export_version 8.4.6 debug release
-    mysql_export_version 8.4.5 debug release
-    mysql_export_version 8.4.4 debug release
-    mysql_export_version 8.4.3 debug release
-    mysql_export_version 8.4.2 debug release
-    mysql_export_version 8.4.1 debug release
-    mysql_export_version 8.4.0 debug release
-    mysql_export_version 8.3.0 debug release
-    mysql_export_version 8.2.0 debug release
-    mysql_export_version 8.1.0 debug release
-    mysql_export_version 8.0.46 debug benchmark release
-    mysql_export_version 8.0.45 debug benchmark release
-    mysql_export_version 8.0.44 debug release
-    mysql_export_version 8.0.43 debug release
-    mysql_export_version 8.0.42 debug release
-    mysql_export_version 8.0.41 debug release
-    mysql_export_version 8.0.40 debug benchmark release
-    mysql_export_version 8.0.39 debug release
-    mysql_export_version 8.0.38 debug release
-    mysql_export_version 8.0.37 debug release
-    mysql_export_version 8.0.36 debug release
+	mysql_export_version 26.10.0 debug release
+	mysql_export_version 26.7.0 debug release
+	mysql_export_version 9.7.4 debug release
+	mysql_export_version 9.7.2 debug release
+	mysql_export_version 9.7.1 debug release
+	mysql_export_version 9.7.0 debug release
+	mysql_export_version 9.6.0 debug release
+	mysql_export_version 9.5.0 debug release
+	mysql_export_version 9.4.0 debug release
+	mysql_export_version 9.3.0 debug release
+	mysql_export_version 9.2.0 debug release
+	mysql_export_version 9.1.0 debug release
+	mysql_export_version 9.0.1 debug release
+	mysql_export_version 9.0.0 debug release
+	mysql_export_version 8.4.13 debug release
+	mysql_export_version 8.4.11 debug release
+	mysql_export_version 8.4.9 debug release
+	mysql_export_version 8.4.8 debug release
+	mysql_export_version 8.4.7 debug release
+	mysql_export_version 8.4.6 debug release
+	mysql_export_version 8.4.5 debug release
+	mysql_export_version 8.4.4 debug release
+	mysql_export_version 8.4.3 debug release
+	mysql_export_version 8.4.2 debug release
+	mysql_export_version 8.4.1 debug release
+	mysql_export_version 8.4.0 debug release
+	mysql_export_version 8.3.0 debug release
+	mysql_export_version 8.2.0 debug release
+	mysql_export_version 8.1.0 debug release
+	mysql_export_version 8.0.46 debug benchmark release
+	mysql_export_version 8.0.45 debug benchmark release
+	mysql_export_version 8.0.44 debug release
+	mysql_export_version 8.0.43 debug release
+	mysql_export_version 8.0.42 debug release
+	mysql_export_version 8.0.41 debug release
+	mysql_export_version 8.0.40 debug benchmark release
+	mysql_export_version 8.0.39 debug release
+	mysql_export_version 8.0.38 debug release
+	mysql_export_version 8.0.37 debug release
+	mysql_export_version 8.0.36 debug release
 
-    export PS8036D=("${MY8036D[@]}" "${ps_common[@]}")
+	export PS8036D=("${MY8036D[@]}" "${ps_common[@]}")
 
-    export FB8036D=("${MY8036D[@]}" "${fb_common[@]}")
-    export FB8036=("${MY8036[@]}" "${fb_common[@]}")
+	export FB8036D=("${MY8036D[@]}" "${fb_common[@]}")
+	export FB8036=("${MY8036[@]}" "${fb_common[@]}")
 
-    mysql_export_version 8.0.35 debug release
+	mysql_export_version 8.0.35 debug release
 
-    export PS8035D=("${MY8035D[@]}" "${ps_common[@]}")
+	export PS8035D=("${MY8035D[@]}" "${ps_common[@]}")
 
-    mysql_export_version 8.0.34 debug release
+	mysql_export_version 8.0.34 debug release
 
-    export PS8034D=("${MY8034D[@]}" "${ps_common[@]}")
+	export PS8034D=("${MY8034D[@]}" "${ps_common[@]}")
 
-    mysql_export_version 8.0.33 debug release
-    mysql_export_version 8.0.32 debug release
+	mysql_export_version 8.0.33 debug release
+	mysql_export_version 8.0.32 debug release
 
-    export FB8032D=("${MY8032D[@]}" "${fb_common[@]}")
-    export FB8032=("${MY8032[@]}" "${fb_common[@]}")
+	export FB8032D=("${MY8032D[@]}" "${fb_common[@]}")
+	export FB8032=("${MY8032[@]}" "${fb_common[@]}")
 
-    mysql_export_version 8.0.31 debug
-    mysql_export_version 8.0.30 debug
-    mysql_export_version 8.0.29 debug
-    mysql_export_version 8.0.28 release debug
+	mysql_export_version 8.0.31 debug
+	mysql_export_version 8.0.30 debug
+	mysql_export_version 8.0.29 debug
+	mysql_export_version 8.0.28 release debug
 
-    export FB8028=("${MY8028[@]}" "${fb_common[@]}" "${fb8028_extra[@]}")
-    export FB8028D=("${MY8028D[@]}" "${fb_common[@]}" "${fb8028_extra[@]}")
+	export FB8028=("${MY8028[@]}" "${fb_common[@]}" "${fb8028_extra[@]}")
+	export FB8028D=("${MY8028D[@]}" "${fb_common[@]}" "${fb8028_extra[@]}")
 
-    mysql_export_version 8.0.27 debug
-    mysql_export_version 8.0.26 release debug
+	mysql_export_version 8.0.27 debug
+	mysql_export_version 8.0.26 release debug
 
-    export FB8026=("${MY8026[@]}" "${fb_common[@]}")
-    export FB8026D=("${MY8026D[@]}" "${fb_common[@]}")
+	export FB8026=("${MY8026[@]}" "${fb_common[@]}")
+	export FB8026D=("${MY8026D[@]}" "${fb_common[@]}")
 
-    mysql_export_version 8.0.18 release debug
+	mysql_export_version 8.0.18 release debug
 
-    export MARIA108=("${cmake_release[@]}" "${maria_common[@]}")
-    export MARIA108D=("${cmake_debug[@]}" "${maria_common[@]}")
+	export MARIA108=("${cmake_release[@]}" "${maria_common[@]}")
+	export MARIA108D=("${cmake_debug[@]}" "${maria_common[@]}")
 }
 
 mysql_determine_flavor() {
-    declare -r version_file="$1"
+	declare -r version_file="$1"
 
-    if [ -d ./rocksdb ]; then
-        echo "facebook"
-        return 0
-    fi
+	if [ -d ./rocksdb ]; then
+		echo "facebook"
+		return 0
+	fi
 
-    declare version_extra_str
-    # grep exit status 1 means no match, which is not an error here
-    version_extra_str=$(grep MYSQL_VERSION_EXTRA "$version_file") ||
-        (( $? == 1 )) || return 1
-    declare -r version_extra_str
-    declare -r version_extra="${version_extra_str/MYSQL_VERSION_EXTRA=/}"
-    if [[ "$version_extra" =~ ^-[0-9]+$ ]]; then
-        echo "percona"
-        return 0
-    fi
+	declare version_extra_str
+	# grep exit status 1 means no match, which is not an error here
+	version_extra_str=$(grep MYSQL_VERSION_EXTRA "$version_file") ||
+		(($? == 1)) || return 1
+	declare -r version_extra_str
+	declare -r version_extra="${version_extra_str/MYSQL_VERSION_EXTRA=/}"
+	if [[ "$version_extra" =~ ^-[0-9]+$ ]]; then
+		echo "percona"
+		return 0
+	fi
 
-    declare server_maturity
-    server_maturity=$(grep SERVER_MATURITY "$version_file") ||
-        (( $? == 1 )) || return 1
-    declare -r server_maturity
-    if [ -n "$server_maturity" ]; then
-        echo "mariadb"
-        return 0
-    fi
+	declare server_maturity
+	server_maturity=$(grep SERVER_MATURITY "$version_file") ||
+		(($? == 1)) || return 1
+	declare -r server_maturity
+	if [ -n "$server_maturity" ]; then
+		echo "mariadb"
+		return 0
+	fi
 
-    echo "mysql"
-    return 0
+	echo "mysql"
+	return 0
 }
 
 # Any arguments will passed through to CMake
@@ -667,7 +678,7 @@ mysql_cmake() {
 	popd || return 1
 
 	case "$flavor" in
-        "mysql")
+	"mysql")
 		echo "Configuring MySQL $version"
 		case "$version" in
 		26.10.0)
@@ -706,49 +717,49 @@ mysql_cmake() {
 			declare -a -r \
 				core_dump_flags=("${MY8030_MAX_CORE_DUMP_FLAGS[@]}")
 			;;
-                9.6.0)
+		9.6.0)
 			declare -a release_flags=("${MY960[@]}")
 			declare -a debug_flags=("${MY960D[@]}")
 			declare -a -r \
 				core_dump_flags=("${MY8030_MAX_CORE_DUMP_FLAGS[@]}")
 			;;
-                9.5.0)
+		9.5.0)
 			declare -a release_flags=("${MY950[@]}")
 			declare -a debug_flags=("${MY950D[@]}")
 			declare -a -r \
 				core_dump_flags=("${MY8030_MAX_CORE_DUMP_FLAGS[@]}")
 			;;
-                9.4.0)
+		9.4.0)
 			declare -a release_flags=("${MY940[@]}")
 			declare -a debug_flags=("${MY940D[@]}")
 			declare -a -r \
 				core_dump_flags=("${MY8030_MAX_CORE_DUMP_FLAGS[@]}")
 			;;
-                9.3.0)
+		9.3.0)
 			declare -a release_flags=("${MY930[@]}")
 			declare -a debug_flags=("${MY930D[@]}")
 			declare -a -r \
 				core_dump_flags=("${MY8030_MAX_CORE_DUMP_FLAGS[@]}")
 			;;
-                9.2.0)
+		9.2.0)
 			declare -a release_flags=("${MY920[@]}")
 			declare -a debug_flags=("${MY920D[@]}")
 			declare -a -r \
 				core_dump_flags=("${MY8030_MAX_CORE_DUMP_FLAGS[@]}")
 			;;
-                9.1.0)
+		9.1.0)
 			declare -a release_flags=("${MY910[@]}")
 			declare -a debug_flags=("${MY910D[@]}")
 			declare -a -r \
 				core_dump_flags=("${MY8030_MAX_CORE_DUMP_FLAGS[@]}")
 			;;
-                9.0.1)
+		9.0.1)
 			declare -a release_flags=("${MY901[@]}")
 			declare -a debug_flags=("${MY901D[@]}")
 			declare -a -r \
 				core_dump_flags=("${MY8030_MAX_CORE_DUMP_FLAGS[@]}")
 			;;
-                9.0.0)
+		9.0.0)
 			declare -a release_flags=("${MY900[@]}")
 			declare -a debug_flags=("${MY900D[@]}")
 			declare -a -r \
@@ -766,262 +777,262 @@ mysql_cmake() {
 			declare -a -r \
 				core_dump_flags=("${MY8030_MAX_CORE_DUMP_FLAGS[@]}")
 			;;
-                8.4.9)
+		8.4.9)
 			declare -a release_flags=("${MY849[@]}")
 			declare -a debug_flags=("${MY849D[@]}")
 			declare -a -r \
 				core_dump_flags=("${MY8030_MAX_CORE_DUMP_FLAGS[@]}")
 			;;
-                8.4.8)
+		8.4.8)
 			declare -a release_flags=("${MY848[@]}")
 			declare -a debug_flags=("${MY848D[@]}")
 			declare -a -r \
 				core_dump_flags=("${MY8030_MAX_CORE_DUMP_FLAGS[@]}")
 			;;
-                8.4.7)
+		8.4.7)
 			declare -a release_flags=("${MY847[@]}")
 			declare -a debug_flags=("${MY847D[@]}")
 			declare -a -r \
 				core_dump_flags=("${MY8030_MAX_CORE_DUMP_FLAGS[@]}")
 			;;
-                8.4.6)
+		8.4.6)
 			declare -a release_flags=("${MY846[@]}")
 			declare -a debug_flags=("${MY846D[@]}")
 			declare -a -r \
 				core_dump_flags=("${MY8030_MAX_CORE_DUMP_FLAGS[@]}")
 			;;
-                8.4.5)
+		8.4.5)
 			declare -a release_flags=("${MY845[@]}")
 			declare -a debug_flags=("${MY845D[@]}")
 			declare -a -r \
 				core_dump_flags=("${MY8030_MAX_CORE_DUMP_FLAGS[@]}")
 			;;
-                8.4.4)
+		8.4.4)
 			declare -a release_flags=("${MY844[@]}")
 			declare -a debug_flags=("${MY844D[@]}")
 			declare -a -r \
 				core_dump_flags=("${MY8030_MAX_CORE_DUMP_FLAGS[@]}")
 			;;
-                8.4.3)
+		8.4.3)
 			declare -a release_flags=("${MY843[@]}")
 			declare -a debug_flags=("${MY843D[@]}")
 			declare -a -r \
 				core_dump_flags=("${MY8030_MAX_CORE_DUMP_FLAGS[@]}")
 			;;
-                8.4.2)
+		8.4.2)
 			declare -a release_flags=("${MY842[@]}")
 			declare -a debug_flags=("${MY842D[@]}")
 			declare -a -r \
 				core_dump_flags=("${MY8030_MAX_CORE_DUMP_FLAGS[@]}")
 			;;
-                8.4.1)
+		8.4.1)
 			declare -a release_flags=("${MY841[@]}")
 			declare -a debug_flags=("${MY841D[@]}")
 			declare -a -r \
 				core_dump_flags=("${MY8030_MAX_CORE_DUMP_FLAGS[@]}")
 			;;
-                8.4.0)
+		8.4.0)
 			declare -a release_flags=("${MY840[@]}")
 			declare -a debug_flags=("${MY840D[@]}")
 			declare -a -r \
 				core_dump_flags=("${MY8030_MAX_CORE_DUMP_FLAGS[@]}")
 			;;
-                8.3.0)
+		8.3.0)
 			declare -a release_flags=("${MY830[@]}")
 			declare -a debug_flags=("${MY830D[@]}")
 			declare -a -r \
 				core_dump_flags=("${MY8030_MAX_CORE_DUMP_FLAGS[@]}")
 			;;
-                8.2.0)
+		8.2.0)
 			declare -a release_flags=("${MY820[@]}")
 			declare -a debug_flags=("${MY820D[@]}")
 			declare -a -r \
 				core_dump_flags=("${MY8030_MAX_CORE_DUMP_FLAGS[@]}")
 			;;
-                8.1.0)
+		8.1.0)
 			declare -a release_flags=("${MY810[@]}")
 			declare -a debug_flags=("${MY810D[@]}")
 			declare -a -r \
 				core_dump_flags=("${MY8030_MAX_CORE_DUMP_FLAGS[@]}")
 			;;
-                8.0.46)
+		8.0.46)
 			declare -a release_flags=("${MY8046[@]}")
 			declare -a benchmark_flags=("${MY8046B[@]}")
 			declare -a debug_flags=("${MY8046D[@]}")
 			declare -a -r \
 				core_dump_flags=("${MY8030_MAX_CORE_DUMP_FLAGS[@]}")
 			;;
-                8.0.45)
+		8.0.45)
 			declare -a release_flags=("${MY8045[@]}")
 			declare -a benchmark_flags=("${MY8045B[@]}")
 			declare -a debug_flags=("${MY8045D[@]}")
 			declare -a -r \
 				core_dump_flags=("${MY8030_MAX_CORE_DUMP_FLAGS[@]}")
 			;;
-                8.0.44)
+		8.0.44)
 			declare -a release_flags=("${MY8044[@]}")
 			declare -a debug_flags=("${MY8044D[@]}")
 			declare -a -r \
 				core_dump_flags=("${MY8030_MAX_CORE_DUMP_FLAGS[@]}")
 			;;
-                8.0.43)
+		8.0.43)
 			declare -a release_flags=("${MY8043[@]}")
 			declare -a debug_flags=("${MY8043D[@]}")
 			declare -a -r \
 				core_dump_flags=("${MY8030_MAX_CORE_DUMP_FLAGS[@]}")
 			;;
-                8.0.42)
+		8.0.42)
 			declare -a release_flags=("${MY8042[@]}")
 			declare -a debug_flags=("${MY8042D[@]}")
 			declare -a -r \
 				core_dump_flags=("${MY8030_MAX_CORE_DUMP_FLAGS[@]}")
 			;;
-                8.0.41)
+		8.0.41)
 			declare -a release_flags=("${MY8041[@]}")
 			declare -a debug_flags=("${MY8041D[@]}")
 			declare -a -r \
 				core_dump_flags=("${MY8030_MAX_CORE_DUMP_FLAGS[@]}")
 			;;
-                8.0.40)
+		8.0.40)
 			declare -a release_flags=("${MY8040[@]}")
 			declare -a benchmark_flags=("${MY8040B[@]}")
 			declare -a debug_flags=("${MY8040D[@]}")
 			declare -a -r \
 				core_dump_flags=("${MY8030_MAX_CORE_DUMP_FLAGS[@]}")
 			;;
-                8.0.39)
+		8.0.39)
 			declare -a release_flags=("${MY8039[@]}")
 			declare -a debug_flags=("${MY8039D[@]}")
 			declare -a -r \
 				core_dump_flags=("${MY8030_MAX_CORE_DUMP_FLAGS[@]}")
 			;;
-                8.0.38)
+		8.0.38)
 			declare -a release_flags=("${MY8038[@]}")
 			declare -a debug_flags=("${MY8038D[@]}")
 			declare -a -r \
 				core_dump_flags=("${MY8030_MAX_CORE_DUMP_FLAGS[@]}")
 			;;
-                8.0.37)
+		8.0.37)
 			declare -a release_flags=("${MY8037[@]}")
 			declare -a debug_flags=("${MY8037D[@]}")
 			declare -a -r \
 				core_dump_flags=("${MY8030_MAX_CORE_DUMP_FLAGS[@]}")
 			;;
-                8.0.36)
+		8.0.36)
 			declare -a release_flags=("${MY8036[@]}")
 			declare -a debug_flags=("${MY8036D[@]}")
 			declare -a -r \
 				core_dump_flags=("${MY8030_MAX_CORE_DUMP_FLAGS[@]}")
 			;;
-                8.0.35)
+		8.0.35)
 			declare -a release_flags=("${MY8035[@]}")
 			declare -a debug_flags=("${MY8035D[@]}")
 			declare -a -r \
 				core_dump_flags=("${MY8030_MAX_CORE_DUMP_FLAGS[@]}")
 			;;
-                8.0.34)
+		8.0.34)
 			declare -a release_flags=("${MY8034[@]}")
 			declare -a debug_flags=("${MY8034D[@]}")
 			declare -a -r \
 				core_dump_flags=("${MY8030_MAX_CORE_DUMP_FLAGS[@]}")
 			;;
-                8.0.33)
+		8.0.33)
 			declare -a release_flags=("${MY8033[@]}")
 			declare -a debug_flags=("${MY8033D[@]}")
 			declare -a -r \
 				core_dump_flags=("${MY8030_MAX_CORE_DUMP_FLAGS[@]}")
 			;;
-                8.0.32)
+		8.0.32)
 			declare -a release_flags=("${MY8032[@]}")
 			declare -a debug_flags=("${MY8032D[@]}")
 			declare -a -r \
 				core_dump_flags=("${MY8030_MAX_CORE_DUMP_FLAGS[@]}")
 			;;
-                8.0.31)
+		8.0.31)
 			declare -a debug_flags=("${MY8031D[@]}")
 			declare -a -r \
 				core_dump_flags=("${MY8030_MAX_CORE_DUMP_FLAGS[@]}")
 			;;
-                8.0.30)
+		8.0.30)
 			declare -a debug_flags=("${MY8030D[@]}")
 			declare -a -r \
 				core_dump_flags=("${MY8030_MAX_CORE_DUMP_FLAGS[@]}")
 			;;
-                8.0.29)
+		8.0.29)
 			declare -a debug_flags=("${MY8029D[@]}")
 			declare -a -r core_dump_flags=()
 			;;
-                8.0.28)
+		8.0.28)
 			declare -a release_flags=("${MY8028[@]}")
 			declare -a debug_flags=("${MY8028D[@]}")
 			declare -a -r core_dump_flags=()
 			;;
-                8.0.18)
+		8.0.18)
 			declare -a release_flags=("${MY8018[@]}")
 			declare -a debug_flags=("${MY8018D[@]}")
 			declare -a -r core_dump_flags=()
 			;;
-                *)
+		*)
 			>&2 echo "Unsupported version, please implement"
 			return 1
 			;;
 		esac
 		;;
-        "facebook")
+	"facebook")
 		echo "Configuring Facebook MySQL $version"
 		case "$version" in
-                8.0.36)
+		8.0.36)
 			declare -a release_flags=("${FB8036[@]}")
 			declare -a debug_flags=("${FB8036D[@]}")
 			declare -a -r \
 				core_dump_flags=("${MY8030_MAX_CORE_DUMP_FLAGS[@]}")
 			;;
-                8.0.32)
+		8.0.32)
 			declare -a release_flags=("${FB8032[@]}")
 			declare -a debug_flags=("${FB8032D[@]}")
 			declare -a -r \
 				core_dump_flags=("${MY8030_MAX_CORE_DUMP_FLAGS[@]}")
 			;;
-                8.0.28)
+		8.0.28)
 			declare -a release_flags=("${FB8028[@]}")
 			declare -a debug_flags=("${FB8028D[@]}")
 			declare -a -r core_dump_flags=()
 			;;
-                *)
+		*)
 			>&2 echo "Unsupported version, please add"
 			return 1
 			;;
 		esac
 		;;
-        "percona")
+	"percona")
 		echo "Configuring Percona Server $version"
 		case "$version" in
-                8.0.36)
+		8.0.36)
 			declare -a debug_flags=("${PS8036D[@]}")
 			declare -a -r \
 				core_dump_flags=("${MY8030_MAX_CORE_DUMP_FLAGS[@]}")
 			;;
-                8.0.35)
+		8.0.35)
 			declare -a debug_flags=("${PS8035D[@]}")
 			declare -a -r \
 				core_dump_flags=("${MY8030_MAX_CORE_DUMP_FLAGS[@]}")
 			;;
-                8.0.34)
+		8.0.34)
 			declare -a debug_flags=("${PS8034D[@]}")
 			declare -a -r \
 				core_dump_flags=("${MY8030_MAX_CORE_DUMP_FLAGS[@]}")
 			;;
-                *)
+		*)
 			>&2 echo "Unsupported version, please add"
 			return 1
 			;;
 		esac
 		;;
-        "mariadb")
+	"mariadb")
 		>&2 echo "MariaDB unsupported, please add"
 		return 1
 		;;
-        *)
+	*)
 		>&2 echo "Unsupported flavor, should have caught sooner"
 		return 1
 		;;
@@ -1034,22 +1045,22 @@ mysql_cmake() {
 	declare -a build_flags=()
 
 	case "$build_dir" in
-        *debug*)
+	*debug*)
 		echo "Debug build"
 		declare -r build_type=debug
 		build_flags=("${debug_flags[@]}")
 		;;
-        *release*)
+	*release*)
 		echo "Release build"
 		declare -r build_type=release
 		build_flags=("${release_flags[@]}")
 		;;
-        *benchmark*)
+	*benchmark*)
 		echo "Release benchmark build"
 		declare -r build_type=benchmark
 		build_flags=("${benchmark_flags[@]}")
 		;;
-        *)
+	*)
 		>&2 echo "Must choose one of debug, release, benchmark"
 		return 1
 		;;
@@ -1061,12 +1072,12 @@ mysql_cmake() {
 	fi
 
 	case "$build_dir" in
-        *san*)
+	*san*)
 		echo "Using sanitizers"
 		declare -i -r sanitizers=1
 		build_flags+=("${MYSAN[@]}")
 		;;
-        *)
+	*)
 		echo "Not using sanitizers, enabling macOS core dumps if needed"
 		declare -i -r sanitizers=0
 		build_flags+=("${core_dump_flags[@]}")
@@ -1074,7 +1085,7 @@ mysql_cmake() {
 	esac
 
 	case "$build_dir" in
-        *valgrind*)
+	*valgrind*)
 		echo "Using Valgrind"
 		if [ "$sanitizers" -eq 1 ]; then
 			>&2 echo "Valgrind is incompatible with sanitizers"
@@ -1086,20 +1097,20 @@ mysql_cmake() {
 
 	declare preset= compiler= compiler_version=
 	case "$build_dir" in
-        *llvm-<->*)
+	*llvm-<->*)
 		compiler_version="${${(M)build_dir##*llvm-<->}##*llvm-}"
 		preset="MYCLANG$compiler_version" compiler="LLVM $compiler_version"
 		;;
-        *gcc-<->*)
+	*gcc-<->*)
 		compiler_version="${${(M)build_dir##*gcc-<->}##*gcc-}"
 		preset="MYGCC$compiler_version" compiler="GCC $compiler_version"
 		;;
-        *llvm*)
+	*llvm*)
 		preset=MYCLANG compiler=LLVM
 		;;
 	esac
 	if [[ -n $preset ]]; then
-		if (( ! ${(P)+preset} )); then
+		if ((! ${(P)+preset})); then
 			>&2 echo "No compiler preset for $compiler"
 			return 1
 		fi
@@ -1109,8 +1120,8 @@ mysql_cmake() {
 
 	# TODO(laurynas): we might want to brew unlink boost temporarily for
 	# configuration and build, but each of these functions may be called
-	# independently. Re-linking at the end of configuration just to unlink again
-	# at the start of the build would work, but it is not nice.
+	# independently. Re-linking at the end of configuration just to unlink
+	# again at the start of the build would work, but it is not nice.
 
 	echo "CMake options: ${build_flags[@]} $@"
 	cmake -G Ninja .. "${build_flags[@]}" "$@"
@@ -1121,171 +1132,174 @@ mysql_cmake() {
 # TODO(laurynas): make it work from two levels below the source tree too (for
 # example _build-debug/mysql-test)
 mysql_rebuild() {
-    pushd .. || return 1
-    declare -i workaround_ssl
-    if ! workaround_ssl=$(mysql_need_openssl_unlink_workaround); then
-        popd
-        return 1
-    fi
-    declare -r workaround_ssl
-    popd || return 1
+	pushd .. || return 1
+	declare -i workaround_ssl
+	if ! workaround_ssl=$(mysql_need_openssl_unlink_workaround); then
+		popd
+		return 1
+	fi
+	declare -r workaround_ssl
+	popd || return 1
 
-    mysql_unlink_googletest || return 1
-    rm -f dev.entitlements
-    mysql_maybe_unlink_openssl $workaround_ssl && ninja
-    declare -i -r rebuild_status=$?
-    mysql_relink_openssl $workaround_ssl
+	mysql_unlink_googletest || return 1
+	rm -f dev.entitlements
+	mysql_maybe_unlink_openssl $workaround_ssl && ninja
+	declare -i -r rebuild_status=$?
+	mysql_relink_openssl $workaround_ssl
 
-    return rebuild_status
+	return rebuild_status
 }
 
 mysql_build_in_build_dir() {
-    if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-        git submodule update --init --recursive || return $?
-    fi
-    mysql_cmake "$@" || return $?
+	if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+		git submodule update --init --recursive || return $?
+	fi
+	mysql_cmake "$@" || return $?
 
-    declare -r build_dir="${PWD:t}"
+	declare -r build_dir="${PWD:t}"
 
-    pushd .. || return 1
+	pushd .. || return 1
 
-    # TODO(laurynas): an option for temp builds that does not touch the symlink
-    ln -sf "$build_dir/compile_commands.json" .
+	# TODO(laurynas): an option for temp builds that does not touch the
+	# symlink
+	ln -sf "$build_dir/compile_commands.json" .
 
-    popd || return 1
+	popd || return 1
 
-    mysql_rebuild
+	mysql_rebuild
 }
 
 mysql_cd_into_build_dir() {
-    declare -r build_type=$1
-    declare -r build_dir="$MY_BUILD_DIR_PREFIX$build_type"
-    mkdir -p "$build_dir"
-    cd "$build_dir" || return 1
+	declare -r build_type=$1
+	declare -r build_dir="$MY_BUILD_DIR_PREFIX$build_type"
+	mkdir -p "$build_dir"
+	cd "$build_dir" || return 1
 }
 
 mysql_build() {
-    declare -r build_type_arg=$1
-    declare -r cur_dir_name="${PWD:t}"
+	declare -r build_type_arg=$1
+	declare -r cur_dir_name="${PWD:t}"
 
-    if [ -n "$build_type_arg" ]; then
-        if [[ $cur_dir_name == "$MY_BUILD_DIR_PREFIX"* ]]; then
-            >&2 echo "Build type given but already in a build dir"
-            return 1
-        fi
-        mysql_cd_into_build_dir "$build_type_arg" || return 1
-    elif [[ $cur_dir_name != "$MY_BUILD_DIR_PREFIX"* ]]; then
-        mysql_cd_into_build_dir "$MY_DEFAULT_BUILD_TYPE" || return 1
-    fi
+	if [ -n "$build_type_arg" ]; then
+		if [[ $cur_dir_name == "$MY_BUILD_DIR_PREFIX"* ]]; then
+			>&2 echo "Build type given but already in a build dir"
+			return 1
+		fi
+		mysql_cd_into_build_dir "$build_type_arg" || return 1
+	elif [[ $cur_dir_name != "$MY_BUILD_DIR_PREFIX"* ]]; then
+		mysql_cd_into_build_dir "$MY_DEFAULT_BUILD_TYPE" || return 1
+	fi
 
-    mysql_build_in_build_dir
+	mysql_build_in_build_dir
 }
 
 # Must be called from the directory containing all the build directories
 for_all_build_dirs() {
-    local command="$1"
-    local build_dir
-    for build_dir in "$MY_BUILD_DIR_PREFIX"*; do
-        if [ ! -d "$build_dir" ]; then
-            continue
-        fi
+	local command="$1"
+	local build_dir
+	for build_dir in "$MY_BUILD_DIR_PREFIX"*; do
+		if [ ! -d "$build_dir" ]; then
+			continue
+		fi
 
-        pushd "$build_dir" || return 1
+		pushd "$build_dir" || return 1
 
-        $command
+		$command
 
-        declare -i build_status=$?
-        popd || return 1
-        if [ $build_status -ne 0 ]; then
-            return $build_status
-        fi
-    done
+		declare -i build_status=$?
+		popd || return 1
+		if [ $build_status -ne 0 ]; then
+			return $build_status
+		fi
+	done
 }
 
 # Must be called from the directory containing all the build directories
 mysql_rebuild_all() {
-    for_all_build_dirs mysql_rebuild
+	for_all_build_dirs mysql_rebuild
 }
 
 # Must be called from the directory containing all the build directories
 mysql_build_all() {
-    for_all_build_dirs mysql_build
+	for_all_build_dirs mysql_build
 }
 
 mtr() {
-    declare -r mktemp_template="/tmp/mtr-XXXX"
-    # The temp directory is left around for both successful and error returns in
-    # case a run needs to be reviewed or debugged.
-    declare mtr_emd_tmp_dir
-    mtr_emd_tmp_dir=$(mktemp -d "$mktemp_template") ||
-        { >&2 echo "Failed to create a temp dir like $mktemp_template";
-          return 1; }
-    declare -r mtr_emd_tmp_dir
+	declare -r mktemp_template="/tmp/mtr-XXXX"
+	# The temp directory is left around for both successful and error
+	# returns in case a run needs to be reviewed or debugged.
+	declare mtr_emd_tmp_dir
+	mtr_emd_tmp_dir=$(mktemp -d "$mktemp_template") ||
+		{
+			>&2 echo "Failed to create a temp dir like $mktemp_template"
+			return 1
+		}
+	declare -r mtr_emd_tmp_dir
 
-    # Disable malloc none zone to get rid of many "malloc: nano zone abandoned
-    # due to inability to preallocate reserved vm space" messages
-    if [[ $OSTYPE == darwin* ]]; then
-        # Disable ASan ODR violation detection until
-        # https://bugs.mysql.com/bug.php?id=116372 is fixed
-        # Remove this workaround once 8.0.44 / 8.4.7 / 9.5.0 are the oldest
-        # supported versions
-        MallocNanoZone=0 ASAN_OPTIONS="detect_odr_violation=0" \
-                         ./mtr "${MTR_EMD[@]}" --tmpdir="$mtr_emd_tmp_dir" "$@" || return $?
-    else
-        ./mtr "${MTR_EMD[@]}" --tmpdir="$mtr_emd_tmp_dir" "$@" || return $?
-    fi
+	# Disable malloc none zone to get rid of many "malloc: nano zone
+	# abandoned due to inability to preallocate reserved vm space" messages
+	if [[ $OSTYPE == darwin* ]]; then
+		# Disable ASan ODR violation detection until
+		# https://bugs.mysql.com/bug.php?id=116372 is fixed
+		# Remove this workaround once 8.0.44 / 8.4.7 / 9.5.0 are the
+		# oldest supported versions
+		MallocNanoZone=0 ASAN_OPTIONS="detect_odr_violation=0" \
+			./mtr "${MTR_EMD[@]}" --tmpdir="$mtr_emd_tmp_dir" "$@" || return $?
+	else
+		./mtr "${MTR_EMD[@]}" --tmpdir="$mtr_emd_tmp_dir" "$@" || return $?
+	fi
 }
 
 rmtr() {
-    pushd .. || return 1
-    mysql_rebuild
-    declare -i -r build_status=$?
-    popd || return 1
-    if [ $build_status -ne 0 ]; then
-        return $build_status
-    fi
+	pushd .. || return 1
+	mysql_rebuild
+	declare -i -r build_status=$?
+	popd || return 1
+	if [ $build_status -ne 0 ]; then
+		return $build_status
+	fi
 
-    mtr "$@"
+	mtr "$@"
 }
 
 rm_tmp_mtr() {
-    killall -9 mysql_server_mock 2>/dev/null
-    killall -9 mysqlrouter 2>/dev/null
-    rm -rf /tmp/mtr-* /tmp/router-* /tmp/mysqld-* /tmp/mysql-unique-ids \
-       /tmp/mysqlx.sock /tmp/mysqlx.sock.lock
+	killall -9 mysql_server_mock 2>/dev/null
+	killall -9 mysqlrouter 2>/dev/null
+	rm -rf /tmp/mtr-* /tmp/router-* /tmp/mysqld-* /tmp/mysql-unique-ids \
+		/tmp/mysqlx.sock /tmp/mysqlx.sock.lock
 }
 
 rm_cores_tmp_mtr() {
-    rmcores
-    rm_tmp_mtr
+	rmcores
+	rm_tmp_mtr
 }
 
 cmtr() {
-    rm_cores_tmp_mtr
-    mtr "$@"
+	rm_cores_tmp_mtr
+	mtr "$@"
 }
 
 crmtr() {
-    rm_cores_tmp_mtr
-    rmtr "$@"
+	rm_cores_tmp_mtr
+	rmtr "$@"
 }
 
 rcmtr() {
-    crmtr "$@"
+	crmtr "$@"
 }
 
 # macOS specific
 lldb_mysqld_core() {
-    declare -a -r cores=(/cores/*(N))
-    [[ ${#cores[@]} -ne 1 ]] && {
-        >&2 echo "Error: not exactly one core file in /cores";
-        return 1;
-    }
-    lldb ../runtime_output_directory/mysqld -c "${cores[1]}"
+	declare -a -r cores=(/cores/*(N))
+	[[ ${#cores[@]} -ne 1 ]] && {
+		>&2 echo "Error: not exactly one core file in /cores"
+		return 1
+	}
+	lldb ../runtime_output_directory/mysqld -c "${cores[1]}"
 }
 
 () {
-    setopt local_options no_unset warn_create_global
-    mysql_export_build_defaults
-    mysql_export_environment_helpers
+	setopt local_options no_unset warn_create_global
+	mysql_export_build_defaults
+	mysql_export_environment_helpers
 }
