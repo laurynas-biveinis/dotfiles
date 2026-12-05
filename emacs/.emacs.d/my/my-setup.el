@@ -127,8 +127,9 @@
 
 (global-font-lock-mode 1)
 
-;; For scrolling, as of 29.1, `pixel-scroll-precision-mode' should not be
-;; enabled. Maybe it's due to macOS-specific patches in the port I'm using?
+;; As of Emacs 29.1 on emacs-mac, `pixel-scroll-precision-mode' should not be
+;; enabled, maybe due to that port's macOS-specific patches. Not re-checked on
+;; emacs-plus.
 
 ;; Minibuffer
 (push #'set-multi-message set-message-functions)
