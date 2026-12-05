@@ -100,7 +100,7 @@ Unfortunately, that is not always possible.
 
 #### Packages bundled with Emacs
 
-tramp ts which-key
+tramp treesit which-key
 
 ### Improvements, fixed annoyances, and bug workarounds
 
