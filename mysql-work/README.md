@@ -41,7 +41,10 @@ I symlink these into the parent directory of all the source trees.
   also absorbs bug workarounds and complications related to build environments,
   for example, different MySQL versions need both OpenSSL 1.1 and 3 installed,
   which then in turn results in build issues if both versions are present
-  simultaneously. This script is not usable without its [Zsh utility
+  simultaneously. On macOS, MySQL 8.0.18–8.0.32 builds need an installed
+  `openssl@1.1` keg under the Homebrew prefix: the 8.0.18–8.0.28 presets pin
+  it, and 8.0.29–8.0.32 builds hint it themselves.
+  This script is not usable without its [Zsh utility
   functions](https://github.com/laurynas-biveinis/dotfiles/tree/master/mysql-work/.zsh.d/functions).
   `mysql_cmake` selects debug, release, or benchmark options from the build
   directory name. Compiler, sanitizer, Valgrind, and macOS core-dump modifiers

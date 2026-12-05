@@ -108,6 +108,31 @@ print -r -- ${MY26100[(r)-DCMAKE_C_FLAGS=*]}
             (0, "-DCMAKE_C_FLAGS=-Wno-unknown-warning-option\n-DCMAKE_C_FLAGS=\n", ""),
         )
 
+    def test_macos_pins_openssl_11_through_8028(self):
+        """Check the first and last pinned presets and the next release."""
+        for cpu, prefix in (("x86_64", "/usr/local"), ("arm64", "/opt/homebrew")):
+            with self.subTest(cpu=cpu):
+                result = run_sourced_zsh(
+                    r"""
+set -eu
+OSTYPE=darwin CPUTYPE=$2
+commands[brew]=$3/bin/brew
+source "$1"
+for preset in MY8018 MY8028D MY8029D; do
+    flags=("${(@P)preset}")
+    print -r -- "${(@M)flags:#-DWITH_SSL=*}"
+done
+""",
+                    "mysql-openssl-test",
+                    cpu,
+                    prefix,
+                )
+                pin = f"-DWITH_SSL={prefix}/opt/openssl@1.1"
+                self.assertEqual(
+                    (result.returncode, result.stdout.splitlines(), result.stderr),
+                    (0, [pin, pin, ""], ""),
+                )
+
     def test_only_8026_debug_builds_disable_debug_extname(self):
         """The 8.0.26 debug option reaches its debug builds and no other."""
         result = run_sourced_zsh(

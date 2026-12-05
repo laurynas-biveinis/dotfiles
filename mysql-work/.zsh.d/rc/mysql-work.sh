@@ -283,8 +283,6 @@ mysql_export_environment_helpers() {
             # gis.gis_bugs_crashes fails with a result difference)
             mysql_add_comp_flags "8.1.0" "8.2.0" "cxx" "-ffp-contract=off"
             mysql_add_comp_flags "8.0.18" "8.0.35" "cxx" "-ffp-contract=off"
-            mysql_add_cmake_flags "8.0.18" "8.0.28" "any" \
-                                  "-DWITH_SSL=$brew_opt/openssl@1.1"
             # Workaround https://perconadev.atlassian.net/browse/PS-9034 (MyRocks
             # configuration failure on Linux virtualized on M1 Mac)
             declare -a fb_common=("-DROCKSDB_BUILD_ARCH=armv8.1-a+crypto")
@@ -296,9 +294,8 @@ mysql_export_environment_helpers() {
         fi
         declare -a cmake_release=()
         # Homebrew's openssl is OpenSSL 4, which ssl.cmake rejects before
-        # 26.10.0. 8.0.18-8.0.32 stay on openssl@1.1: pinned above up to 8.0.28
-        # (arm64 only; x86_64 8.0.18-8.0.28 hint the unversioned keg and fail),
-        # then hinted by ssl.cmake. 8.0.33-8.1.0 hint openssl@1.1 too, but
+        # 26.10.0. Through 8.0.28 ssl.cmake hints an unversioned keg on either
+        # CPU, so pin openssl@1.1 (below). 8.0.29-8.1.0 hint openssl@1.1, but
         # homebrew-core no longer ships it, so from 8.0.33 pin openssl@3 through
         # WITH_SSL rather than OPENSSL_ROOT_DIR: a path there is ssl.cmake's
         # custom mode, which copies the dylibs and the openssl CLI into the
@@ -359,6 +356,7 @@ mysql_export_environment_helpers() {
         mysql_add_cmake_flags "8.0.18" "8.0.18" "any" \
                               "-DWITH_ZSTD=bundled" "-DWITH_PROTOBUF=bundled"
         mysql_add_cmake_flags "8.0.18" "8.0.28" "any" \
+                              "-DWITH_SSL=$brew_opt/openssl@1.1" \
                               "-DWITH_ICU=$brew_opt/icu4c"
         declare -a -r cxx_old_source_clang_warnings=(
             "-Wno-shadow-field" "-Wno-unqualified-std-cast-call"
