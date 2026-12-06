@@ -64,12 +64,13 @@ I symlink these into the parent directory of all the source trees.
   fetch all remotes for Git repos in `WORK_REPOS_TO_PULL` environment variable;
   pull all the worktrees in `WORK_TREES_TO_UPDATE` one and do incremental
   builds. A failed fetch, pull, googletest unlink or MySQL version check stops
-  the script, and a failed OpenSSL unlink skips that worktree's builds;
+  the script, and a failed OpenSSL lock or unlink skips that worktree's builds;
   otherwise all builds are attempted even if one fails, restoring the OpenSSL
-  links after each worktree and the working directory after each build. If any
-  build, OpenSSL unlink or relink fails, the script returns nonzero after the
-  last worktree. The nightly runner still attempts all its scripts and returns
-  nonzero if any script fails. This script runs at midnight on my work machine.
+  links after each worktree and the working directory after each build. If the
+  OpenSSL lock, any build, OpenSSL unlink or relink fails, the script returns
+  nonzero after the last worktree. The nightly runner still attempts all its
+  scripts and returns nonzero if any script fails. This script runs at midnight
+  on my work machine.
   Pulls temporarily disable the clang-format Git config include and restore it
   only if it was removed, including after a failed pull or submodule update.
   Clones without the include stay opted out. Interruption by a signal can still
@@ -89,6 +90,12 @@ responsibilities: querying the source tree for version information and
 managing Homebrew links that break builds:
 [OpenSSL for MySQL <= 8.0.32 builds](https://github.com/laurynas-biveinis/dotfiles/blob/master/mysql-work/.zsh.d/functions/mysql_need_openssl_unlink_workaround)
 and [googletest](https://github.com/laurynas-biveinis/dotfiles/blob/master/mysql-work/.zsh.d/functions/mysql_unlink_googletest).
+On macOS, `mysql_rebuild` and `fetchworksrc` share
+`~/.mysql-openssl-workaround.lock` for MySQL 8.0.32 and older. A second such
+build waits until the first finishes relinking OpenSSL. Newer builds can run
+concurrently. A suspended build keeps the lock: an interactive build waits
+until it is resumed or killed, and `fetchworksrc` skips that worktree after
+waiting three hours.
 
 ## No longer maintained (patches welcome)
 

@@ -46,6 +46,7 @@
 autoload mysql_find_version_file
 autoload mysql_get_version
 autoload mysql_need_openssl_unlink_workaround
+autoload mysql_lock_openssl_workaround
 autoload mysql_maybe_unlink_openssl
 autoload mysql_relink_openssl
 autoload mysql_unlink_googletest
@@ -1131,7 +1132,7 @@ mysql_cmake() {
 # level below the source tree.
 # TODO(laurynas): make it work from two levels below the source tree too (for
 # example _build-debug/mysql-test)
-mysql_rebuild() {
+mysql_rebuild() (
 	pushd .. || return 1
 	declare -i workaround_ssl
 	if ! workaround_ssl=$(mysql_need_openssl_unlink_workaround); then
@@ -1143,12 +1144,13 @@ mysql_rebuild() {
 
 	mysql_unlink_googletest || return 1
 	rm -f dev.entitlements
-	mysql_maybe_unlink_openssl $workaround_ssl && ninja
-	declare -i -r rebuild_status=$?
+	mysql_lock_openssl_workaround $workaround_ssl || return 1
+	declare -i rebuild_status=0
+	mysql_maybe_unlink_openssl $workaround_ssl && ninja || rebuild_status=$?
 	mysql_relink_openssl $workaround_ssl
 
 	return rebuild_status
-}
+)
 
 mysql_build_in_build_dir() {
 	if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then

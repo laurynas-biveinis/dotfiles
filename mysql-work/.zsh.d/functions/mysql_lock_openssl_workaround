@@ -1,0 +1,32 @@
+# -*- mode: sh; sh-shell: zsh; -*-
+
+# Lock if $1 is nonzero. If $2 is given, give up after waiting that many
+# seconds and return 2.
+mysql_lock_openssl_workaround() {
+    if (( $1 )); then
+        # Both callers run in a subshell that exits after relinking. Keep the
+        # lock on its own inode: relinking removes the keg recovery file. It is
+        # in $HOME, not beside that file, so that interactive and launchd
+        # callers agree on its path whatever XDG_STATE_HOME is.
+        declare -r lock_file="$HOME/.mysql-openssl-workaround.lock"
+        zmodload zsh/system || return 1
+        : >>| "$lock_file" || return 1
+        declare -i lock_status=0
+        zsystem flock -t 0.1 "$lock_file" || lock_status=$?
+        if (( lock_status != 2 )); then
+            return lock_status
+        fi
+        >&2 echo "Waiting for another build that unlinks Homebrew OpenSSL to" \
+            "release $lock_file"
+        declare -a max_wait=()
+        if (( $# > 1 )); then
+            max_wait=(-t "$2")
+        fi
+        lock_status=0
+        zsystem flock "${max_wait[@]}" "$lock_file" || lock_status=$?
+        if (( lock_status == 2 )); then
+            >&2 echo "Gave up waiting for $lock_file after $2 seconds"
+        fi
+        return lock_status
+    fi
+}

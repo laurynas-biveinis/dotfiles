@@ -7,6 +7,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from mysql_work_test_utils import SOURCE_STUBS
+
 REPO = Path(__file__).resolve().parents[2]
 
 COMMAND_STUB = r"""#!/bin/sh
@@ -52,6 +54,7 @@ class ScriptTestCase(unittest.TestCase):
             check=False,
             capture_output=True,
             text=True,
+            timeout=30,
         )
 
     def recorded_calls(self):
@@ -59,7 +62,7 @@ class ScriptTestCase(unittest.TestCase):
         return self.calls.read_text(encoding="utf-8").splitlines()
 
 
-class NightlyTest(ScriptTestCase):
+class NightlyTestCase(ScriptTestCase):
     """Run the real scripts with isolated worktrees and external dependencies."""
 
     def setUp(self):
@@ -98,6 +101,9 @@ ninja() { record "build:${PWD:h:t}/${PWD:t}"; }
             "mysql_relink_openssl": 'record "relink:$1:${PWD:t}"',
         }.items():
             (self.functions / name).write_text(body + "\n", encoding="utf-8")
+        (self.functions / "mysql_lock_openssl_workaround").symlink_to(
+            REPO / "mysql-work/.zsh.d/functions/mysql_lock_openssl_workaround"
+        )
         write_executable(
             self.nightly / "01fetchworksrc",
             r"""#!/bin/zsh
@@ -123,6 +129,10 @@ exit $fetch_status
                 ),
             },
         )
+
+
+class NightlyTest(NightlyTestCase):
+    """Check the nightly runner's and fetchworksrc's failure handling."""
 
     def test_build_outcomes(self):
         """Every build and script runs, with cleanup and an aggregate status."""
@@ -235,6 +245,277 @@ exit $fetch_status
         self.assertEqual(self.recorded_calls(), ["bash", "after"])
 
 
+class OpensslWorkaroundTest(NightlyTestCase):
+    """Serialize builds that unlink Homebrew OpenSSL, and relink after them."""
+
+    def probe_lock_in_record(self):
+        """Make record also report whether the OpenSSL lock is held (2) or not."""
+        with (self.root / ".zshenv").open("a", encoding="utf-8") as startup:
+            startup.write(r"""
+record() {
+    local probe_status=0
+    /bin/zsh -fc 'zmodload zsh/system && zsystem flock -t 0.01 "$1"' probe \
+        "$HOME/.mysql-openssl-workaround.lock" || probe_status=$?
+    print -r -- "$1:$probe_status" >> "$NIGHTLY_TEST_CALLS"
+}
+""")
+
+    def need_workaround_only_in_first(self):
+        """Make only the first worktree need the OpenSSL workaround."""
+        (self.functions / "mysql_need_openssl_unlink_workaround").write_text(
+            "if [[ ${PWD:t} == first ]]; then print 1; else print 0; fi\n",
+            encoding="utf-8",
+        )
+
+    def record_lock_calls(self):
+        """Replace the real lock function with a stub that records its arguments."""
+        lock = self.functions / "mysql_lock_openssl_workaround"
+        lock.unlink()
+        lock.write_text('record "lock:$*"\n', encoding="utf-8")
+
+    def run_mysql_work_driver(self, body, failed_call="none"):
+        """Run BODY after sourcing mysql-work.sh under errexit in the test home."""
+        driver = self.root / "build"
+        driver.write_text(
+            SOURCE_STUBS
+            + 'set -e\nsource "$MYSQL_WORK/.zsh.d/rc/mysql-work.sh"\n'
+            + body,
+            encoding="utf-8",
+        )
+        return self.run_script(
+            driver,
+            {
+                "NIGHTLY_TEST_FAILED_CALL": failed_call,
+                "MYSQL_WORK": str(REPO / "mysql-work"),
+            },
+        )
+
+    def run_driver_holding_lock(self, body):
+        """Run BODY while the driver holds the lock, probed, for the first worktree."""
+        self.probe_lock_in_record()
+        with (self.root / ".zshenv").open("a", encoding="utf-8") as startup:
+            startup.write("WORK_TREES_TO_UPDATE=(first)\n")
+        (self.root / ".mysql-openssl-workaround.lock").touch()
+        return self.run_mysql_work_driver(r"""
+zmodload zsh/system
+zsystem flock -f holder "$HOME/.mysql-openssl-workaround.lock"
+""" + body)
+
+    def run_rebuild(self, failed_call="none"):
+        """Run mysql_rebuild in the first build directory and record its status."""
+        return self.run_mysql_work_driver(
+            r"""
+# No errexit, as in an interactive shell: only mysql_rebuild's checks stop it.
+set +e
+cd "$HOME/first/_build-a"
+mysql_rebuild
+record "rebuild:$?"
+""",
+            failed_call,
+        )
+
+    def run_waiter_until_release(self, waiter):
+        """Release the held lock once WAITER announces that it waits for it."""
+        return self.run_driver_holding_lock(
+            "# Swap stdout and stderr: the coprocess pipe carries only diagnostics.\n"
+            + "coproc { { "
+            + waiter
+            + r"""; } 3>&1 >&2 2>&3 3>&-; }
+waiter=$!
+waiting="Waiting for another build that unlinks Homebrew OpenSSL to release"
+waiting+=" $HOME/.mysql-openssl-workaround.lock"
+event=
+until [[ $event == "$waiting" ]]; do read -rp -t 5 event; done
+# Hold the lock long enough that a waiter with a short bound would give up.
+sleep 0.5
+# A build that waited for the lock can record only after this line.
+print -r -- released >> "$NIGHTLY_TEST_CALLS"
+zsystem flock -u $holder
+wait "$waiter"
+"""
+        )
+
+    def test_rebuild_holds_lock_until_return(self):
+        """mysql_rebuild holds the OpenSSL lock through relinking, then releases it."""
+        self.probe_lock_in_record()
+        result = self.run_mysql_work_driver(r"""
+cd "$HOME/first/_build-a"
+mysql_rebuild
+record returned
+""")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(
+            self.recorded_calls(),
+            [
+                "unlink:1:_build-a:2",
+                "build:first/_build-a:2",
+                "relink:1:_build-a:2",
+                "returned:0",
+            ],
+        )
+
+    def test_non_workaround_builds_ignore_held_lock(self):
+        """Builds that need no OpenSSL workaround run while the lock is held."""
+        (self.functions / "mysql_need_openssl_unlink_workaround").write_text(
+            "print 0\n", encoding="utf-8"
+        )
+        result = self.run_driver_holding_lock(r"""
+cd "$HOME/first/_build-a"
+mysql_rebuild
+"$MYSQL_WORK/usr/bin/fetchworksrc"
+""")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(
+            self.recorded_calls(),
+            [
+                "unlink:0:_build-a:2",
+                "build:first/_build-a:2",
+                "relink:0:_build-a:2",
+                "unlink:0:first:2",
+                "build:first/_build-a:2",
+                "build:first/_build-b:2",
+                "relink:0:first:2",
+            ],
+        )
+
+    def test_rebuild_waits_for_held_lock(self):
+        """mysql_rebuild announces its wait for the lock and builds after release."""
+        result = self.run_waiter_until_release(
+            'cd "$HOME/first/_build-a" && mysql_rebuild'
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(
+            self.recorded_calls(),
+            [
+                "released",
+                "unlink:1:_build-a:2",
+                "build:first/_build-a:2",
+                "relink:1:_build-a:2",
+            ],
+        )
+
+    def test_fetchworksrc_waits_for_held_lock(self):
+        """fetchworksrc announces its wait for the lock and builds after release."""
+        result = self.run_waiter_until_release('"$MYSQL_WORK/usr/bin/fetchworksrc"')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(
+            self.recorded_calls(),
+            [
+                "released",
+                "unlink:1:first:2",
+                "build:first/_build-a:2",
+                "build:first/_build-b:2",
+                "relink:1:first:2",
+            ],
+        )
+
+    def test_bounded_lock_wait_gives_up(self):
+        """A lock wait with a bound gives up with status 2 and says so."""
+        result = self.run_driver_holding_lock(r"""
+( mysql_lock_openssl_workaround 1 0.2 ) || record "lock:$?"
+""")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        # The probe suffix shows that the driver still holds the lock.
+        self.assertEqual(self.recorded_calls(), ["lock:2:2"])
+        self.assertIn(
+            f"Gave up waiting for {self.root / '.mysql-openssl-workaround.lock'}"
+            " after 0.2 seconds",
+            result.stderr,
+        )
+
+    def test_fetchworksrc_bounds_lock_wait(self):
+        """fetchworksrc gives up waiting for a worktree's lock after three hours."""
+        self.record_lock_calls()
+        result = self.run_nightly("none")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(
+            self.recorded_calls(),
+            [
+                "lock:1 10800",
+                "unlink:1:first",
+                "build:first/_build-a",
+                "build:first/_build-b",
+                "relink:1:first",
+                "lock:1 10800",
+                "unlink:1:second",
+                "build:second/_build-a",
+                "build:second/_build-b",
+                "relink:1:second",
+                "fetch-exit:0",
+                "after",
+            ],
+        )
+
+    def test_battery_skips_worktree_before_lock(self):
+        """On battery, fetchworksrc skips each worktree without locking OpenSSL."""
+        (self.functions / "is_on_ac").write_text("return 1\n", encoding="utf-8")
+        self.record_lock_calls()
+        result = self.run_nightly("none")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.recorded_calls(), ["fetch-exit:0", "after"])
+
+    def test_lock_released_before_next_worktree(self):
+        """fetchworksrc releases a worktree's OpenSSL lock before the next one."""
+        self.probe_lock_in_record()
+        self.need_workaround_only_in_first()
+        result = self.run_nightly("none")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(
+            self.recorded_calls(),
+            [
+                "unlink:1:first:2",
+                "build:first/_build-a:2",
+                "build:first/_build-b:2",
+                "relink:1:first:2",
+                "unlink:0:second:0",
+                "build:second/_build-a:0",
+                "build:second/_build-b:0",
+                "relink:0:second:0",
+                "fetch-exit:0",
+                "after",
+            ],
+        )
+
+    def test_lock_failure_skips_worktree_builds(self):
+        """A failed OpenSSL lock skips that worktree but not the next one."""
+        (self.root / ".mysql-openssl-workaround.lock").mkdir()
+        self.need_workaround_only_in_first()
+        result = self.run_nightly("none")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(
+            self.recorded_calls(),
+            [
+                "unlink:0:second",
+                "build:second/_build-a",
+                "build:second/_build-b",
+                "relink:0:second",
+                "fetch-exit:1",
+                "after",
+            ],
+        )
+
+    def test_rebuild_lock_failure_skips_build(self):
+        """A failed OpenSSL lock stops mysql_rebuild before it unlinks."""
+        (self.root / ".mysql-openssl-workaround.lock").mkdir()
+        result = self.run_rebuild()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.recorded_calls(), ["rebuild:1"])
+
+    def test_rebuild_failure_still_relinks(self):
+        """A failed unlink or build in mysql_rebuild relinks, then fails."""
+        for failed_call, expected_calls in (
+            ("unlink:1:_build-a", ["unlink:1:_build-a", "relink:1:_build-a"]),
+            (
+                "build:first/_build-a",
+                ["unlink:1:_build-a", "build:first/_build-a", "relink:1:_build-a"],
+            ),
+        ):
+            with self.subTest(failed_call=failed_call):
+                result = self.run_rebuild(failed_call)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(self.recorded_calls(), expected_calls + ["rebuild:1"])
+
+
 class FetchworksrcPullTest(ScriptTestCase):
     """Exercise pull failures against real shared Git configuration."""
 
@@ -265,8 +546,10 @@ class FetchworksrcPullTest(ScriptTestCase):
         functions = self.root / "functions"
         functions.mkdir()
         for name in (
+            "is_on_ac",
             "mysql_unlink_googletest",
             "mysql_need_openssl_unlink_workaround",
+            "mysql_lock_openssl_workaround",
             "mysql_maybe_unlink_openssl",
             "mysql_relink_openssl",
         ):

@@ -4,6 +4,7 @@ set -euo pipefail
 
 autoload is_on_ac
 autoload mysql_need_openssl_unlink_workaround
+autoload mysql_lock_openssl_workaround
 autoload mysql_maybe_unlink_openssl
 autoload mysql_relink_openssl
 autoload mysql_unlink_googletest
@@ -55,6 +56,29 @@ function build_tree() {
 	return 0
 }
 
+build_worktree() (
+	declare -ir workaround_ssl=$1
+	if ! is_on_ac; then
+		echo Laptop is on battery: skipping builds in "$PWD"
+		return 0
+	fi
+	# Bound each worktree's wait so that a suspended interactive build cannot
+	# stall the nightly run indefinitely.
+	mysql_lock_openssl_workaround $workaround_ssl $((3 * 60 * 60)) || return 1
+
+	declare -i build_status=0
+	declare build_dir
+	if mysql_maybe_unlink_openssl $workaround_ssl; then
+		for build_dir in "$PWD"/_build-*(N/); do
+			build_tree "$build_dir" || build_status=1
+		done
+	else
+		build_status=1
+	fi
+	mysql_relink_openssl $workaround_ssl || build_status=1
+	return build_status
+)
+
 for repo in $WORK_REPOS_TO_PULL; do
 	fetch_and_maintain_repo "$repo"
 done
@@ -76,17 +100,7 @@ for worktree in $WORK_TREES_TO_UPDATE; do
 		exit 1
 	fi
 
-	if mysql_maybe_unlink_openssl $workaround_ssl; then
-		for build_dir in "$full_worktree_path"/_build-*(N/); do
-			if ! build_tree $build_dir; then
-				fetchworksrc_status=1
-			fi
-		done
-	else
-		fetchworksrc_status=1
-	fi
-
-	mysql_relink_openssl $workaround_ssl || fetchworksrc_status=1
+	build_worktree $workaround_ssl || fetchworksrc_status=1
 
 	popd || exit
 done
