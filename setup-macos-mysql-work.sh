@@ -4,6 +4,11 @@ set -euo pipefail
 
 # Do setup-macos-python.sh first
 
+# Some MySQL 8.0 versions also need an openssl@1.1 keg at
+# $(brew --prefix)/opt/openssl@1.1, which homebrew-core no longer ships.
+# mysql-work/README.md lists them.
+# TODO(laurynas): document how to install this keg on a new machine.
+
 brew install ghostscript bison libfido2 doxygen graphviz lz4 libeatmydata \
 	rapidjson protobuf@21 llvm@14 llvm@15 llvm@16 llvm@17 llvm@18 llvm@19 \
 	llvm@20 llvm@21 openblas perl mysql-client@8.0 openssl@3
