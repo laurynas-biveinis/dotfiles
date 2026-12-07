@@ -1,6 +1,10 @@
 #!/bin/zsh
 #
-# Exported environment variables, CMake options:
+# The presets below are global Zsh arrays. Subshells inherit them, but Zsh
+# omits them from the environment of executed programs. Pass their elements as
+# arguments, e.g. cmake .. "${MY8037D[@]}".
+#
+# CMake options:
 # MYxyz, MYxyzD: Oracle MySQL release & debug builds for selected x.y.z
 #   versions; some versions have MYxyzD only
 # MYxyzB: Oracle MySQL release build for benchmarking (no unit tests or
@@ -204,16 +208,17 @@ mysql_get_cmake_flags() {
 		"${(@kv)cmake_flags}"
 }
 
-# Sets global array $1 to the remaining arguments, for a computed name, which
-# declare -ga NAME=(...) cannot assign. typeset -ga precedes set -A because
-# startup's warn_create_global would flag set -A creating the array.
+# Sets the global array named by $1 to the remaining arguments. The name is
+# computed, and NAME=(...) array assignment needs a literal name. The typeset
+# precedes set -A because startup's warn_create_global would flag set -A
+# creating a global.
 mysql_export_array() {
 	typeset -ga "$1"
 	set -A "$1" "${@[2,-1]}"
 }
 
-# Exports MY<version digits>[D|B] per build type among debug, release and
-# benchmark, built from the caller's myd, myr and myb.
+# Sets MY<version digits>[D|B] for each requested build type using the caller's
+# myd (debug), myr (release) or myb (benchmark) array.
 mysql_export_version() {
 	declare -r version=$1
 	shift
@@ -257,7 +262,7 @@ mysql_export_version() {
 # Ignores the exit status of its mysql_add_*_flags registrations, as
 # mysql_export_version does for its mysql_get_*_flags lookups: bad literals are
 # already reported on stderr at every shell start, and returning early would
-# leave all later exports unset.
+# leave all later presets unset.
 mysql_export_environment_helpers() {
 	declare -gA comp_flags=()
 	declare -gA cmake_flags=()

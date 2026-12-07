@@ -31,10 +31,10 @@ I symlink these into the parent directory of all the source trees.
 ## Useful to me
 
 - [mysql-work.sh](https://github.com/laurynas-biveinis/dotfiles/blob/master/mysql-work/.zsh.d/rc/mysql-work.sh):
-  a shell initialization script that sets up environment variables and helper
-  functions to configure, build, & test various MySQL versions on macOS and
-  Linux. For example, `$MY8037D` will expand to CMake options for a debug build
-  of MySQL 8.0.37. As for the functions, among others, `mysql_build` will
+  a Zsh initialization script that defines option presets and helper functions
+  to configure, build, and test various MySQL versions on macOS and Linux.
+  For example, from a build directory, `cmake .. "${MY8037D[@]}"` passes the
+  options for a debug build of MySQL 8.0.37. The `mysql_build` function will
   configure and build a given tree, and `rmtr` will incrementally build and run
   MTR tests with libeatmydata. This script adds various warning disable flags so
   that older unpatched trees can be built with newer compilers within reason. It
