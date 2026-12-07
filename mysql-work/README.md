@@ -38,12 +38,12 @@ I symlink these into the parent directory of all the source trees.
   configure and build a given tree, and `rmtr` will incrementally build and run
   MTR tests with libeatmydata. This script adds various warning disable flags so
   that older unpatched trees can be built with newer compilers within reason. It
-  also absorbs bug workarounds and complications related to build environments,
-  for example, different MySQL versions need both OpenSSL 1.1 and 3 installed,
-  which then in turn results in build issues if both versions are present
+  also absorbs bug workarounds and complications related to build environments.
+  For example, different MySQL versions need both OpenSSL 1.1 and 3 installed,
+  which in turn results in build issues if both versions are present
   simultaneously. On macOS, MySQL 8.0.18–8.0.32 builds need an installed
-  `openssl@1.1` keg under the Homebrew prefix: the 8.0.18–8.0.28 presets pin
-  it, and 8.0.29–8.0.32 builds hint it themselves.
+  `openssl@1.1` keg under the Homebrew prefix: the 8.0.18–8.0.28 presets pin it,
+  and 8.0.29–8.0.32 builds hint it themselves.
   This script is not usable without its [Zsh utility
   functions](https://github.com/laurynas-biveinis/dotfiles/tree/master/mysql-work/.zsh.d/functions).
   `mysql_cmake` selects debug, release, or benchmark options from the build
@@ -61,8 +61,8 @@ I symlink these into the parent directory of all the source trees.
   MySQL configurations always set `CMAKE_C_FLAGS`, including an empty value
   when no workaround applies, so reconfiguration clears obsolete C flags.
 - [fetchworksrc](https://github.com/laurynas-biveinis/dotfiles/blob/master/mysql-work/usr/bin/fetchworksrc):
-  fetch all remotes for Git repos in `WORK_REPOS_TO_PULL` environment variable;
-  pull all the worktrees in `WORK_TREES_TO_UPDATE` one and do incremental
+  fetch all remotes for Git repos in the `WORK_REPOS_TO_PULL` environment
+  variable; pull all the worktrees in `WORK_TREES_TO_UPDATE` and do incremental
   builds. A failed fetch, pull, googletest unlink or MySQL version check stops
   the script, and a failed OpenSSL lock or unlink skips that worktree's builds;
   otherwise all builds are attempted even if one fails, restoring the OpenSSL
@@ -75,8 +75,8 @@ I symlink these into the parent directory of all the source trees.
   only if it was removed, including after a failed pull or submodule update.
   Clones without the include stay opted out. Interruption by a signal can still
   leave the include disabled.
-  There are some quality of life embellishments such as skipping the the build
-  if the machine is a laptop on battery and managing Homebrew OpenSSL version
+  There are some quality-of-life embellishments such as skipping the build if
+  the machine is a laptop on battery and managing Homebrew OpenSSL version
   incompatibilities in builds. Again, this script is not usable without its
   [Zsh utility
   functions](https://github.com/laurynas-biveinis/dotfiles/tree/master/mysql-work/.zsh.d/functions).
@@ -101,22 +101,21 @@ waiting three hours.
 
 - [gca](https://github.com/laurynas-biveinis/dotfiles/blob/master/mysql-work/usr/bin/gca),
   the workhorse script from my time at Percona. Used when the same patch has to
-  be developed for more than one major MySQL series (e.g. the patch is needed
-  for 8.0, 8.4, & 9.0, using an example that is current at the time of the
-  writing). There is a constraint that the lower series version of the patch has
-  to be `git merge`d to the next higher series, but the latest commits of these
-  series are not fully merged to each other due to how Oracle pushes their
-  source trees. So, a lower series feature branch has to be created not from the
-  tip but from some older commit which had been fully merged. This script
-  manages finding such commits and creating the worktrees. Luckily I only deal
-  with single series these days.
+  be developed for more than one major MySQL series (e.g. 8.0, 8.4, & 9.0 at the
+  time of writing). There is a constraint that the lower-series version of the
+  patch has to be `git merge`d to the next higher series, but the latest commits
+  of these series are not fully merged to each other due to how Oracle pushes
+  their source trees. So, a lower-series feature branch has to be created not
+  from the tip but from some older commit which had been fully merged. This
+  script manages finding such commits and creating the worktrees. Luckily I only
+  deal with single-series patches these days.
 - [reupmerge](https://github.com/laurynas-biveinis/dotfiles/blob/master/mysql-work/usr/bin/reupmerge),
-  used in that same multiple-series workflow. It handles the scenario where,
-  i.e. a code review change needs to be applied to a lower branch commit in a
-  feature branch. Changing that commit requires re-merging it to the higher
-  series. For the case where the higher series commit needs not to change, this
-  script automates saving its diff, and re-merging the lower series with that
-  exact saved diff.
+  used in that same multiple-series workflow. It handles the scenario where, for
+  example, a code review change needs to be applied to a lower-series commit in
+  a feature branch. Changing that commit requires re-merging it to the higher
+  series. For the case where the higher-series commit does not need to change,
+  this script automates saving its diff and re-merging the lower series with
+  that exact saved diff.
 - [mysql-work.el](https://github.com/laurynas-biveinis/dotfiles/blob/master/mysql-work/.emacs.d/dotfiles/mysql-work.el):
   Emacs configuration bits. The up-to-date part configures
   [Projectile](https://projectile.mx) for more efficient MTR test navigation.
