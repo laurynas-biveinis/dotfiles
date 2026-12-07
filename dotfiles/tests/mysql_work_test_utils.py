@@ -5,7 +5,7 @@ from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[2] / "mysql-work/.zsh.d/rc/mysql-work.sh"
 
-# Keep platform-dependent exports independent of the host's CPU and Homebrew.
+# Keep platform-dependent option arrays independent of the host's CPU and Homebrew.
 SOURCE_STUBS = "CPUTYPE=arm64\ncommands[brew]=/stub-brew/bin/brew\n"
 
 

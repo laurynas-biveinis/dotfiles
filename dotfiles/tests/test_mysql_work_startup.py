@@ -151,8 +151,8 @@ done
         )
 
     def test_unknown_build_type_is_reported_and_skipped(self):
-        """An unknown build type exports nothing in place of a sibling."""
-        for build_types, exported in (
+        """An unknown build type defines no array in place of a sibling."""
+        for build_types, defined in (
             (("debug", "unknown"), ["MY99900D"]),
             (("unknown",), []),
         ):
@@ -175,7 +175,7 @@ done
                     (result.returncode, result.stdout.splitlines(), result.stderr),
                     (
                         0,
-                        exported,
+                        defined,
                         (
                             "Invalid build type unknown."
                             " Can be one of debug, release, benchmark\n"

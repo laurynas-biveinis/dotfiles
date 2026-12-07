@@ -204,11 +204,11 @@ mysql_get_cmake_flags() {
 		"${(@kv)cmake_flags}"
 }
 
-# Exports array $1 holding the remaining arguments, for a computed name, which
-# export NAME=(...) cannot assign. typeset -gax precedes set -A because
-# startup's warn_create_global would flag set -A creating the export.
+# Sets global array $1 to the remaining arguments, for a computed name, which
+# declare -ga NAME=(...) cannot assign. typeset -ga precedes set -A because
+# startup's warn_create_global would flag set -A creating the array.
 mysql_export_array() {
-	typeset -gax "$1"
+	typeset -ga "$1"
 	set -A "$1" "${@[2,-1]}"
 }
 
@@ -291,11 +291,11 @@ mysql_export_environment_helpers() {
 			# (MyRocks configuration failure on Linux virtualized on
 			# M1 Mac)
 			declare -a fb_common=("-DROCKSDB_BUILD_ARCH=armv8.1-a+crypto")
-			export MY8030_MAX_CORE_DUMP_FLAGS=(
+			declare -ga MY8030_MAX_CORE_DUMP_FLAGS=(
 				"-DWITH_DEVELOPER_ENTITLEMENTS=ON")
 		else
 			declare -a fb_common=()
-			export MY8030_MAX_CORE_DUMP_FLAGS=()
+			declare -ga MY8030_MAX_CORE_DUMP_FLAGS=()
 		fi
 		declare -a cmake_release=()
 		# Homebrew's openssl is OpenSSL 4, which ssl.cmake rejects
@@ -400,9 +400,9 @@ mysql_export_environment_helpers() {
 			"-DWITH_OPENMP=$brew_opt/libomp"
 			"-DWITH_OPENBLAS=$brew_opt/openblas")
 
-		export MYCLANG12=("-DCMAKE_C_COMPILER=$brew_opt/llvm@12/bin/clang"
+		declare -ga MYCLANG12=("-DCMAKE_C_COMPILER=$brew_opt/llvm@12/bin/clang"
 			"-DCMAKE_CXX_COMPILER=$brew_opt/llvm@12/bin/clang++")
-		export MYCLANG13=("-DCMAKE_C_COMPILER=$brew_opt/llvm@13/bin/clang"
+		declare -ga MYCLANG13=("-DCMAKE_C_COMPILER=$brew_opt/llvm@13/bin/clang"
 			"-DCMAKE_CXX_COMPILER=$brew_opt/llvm@13/bin/clang++")
 		# CMAKE_AR settings below workaround
 		# https://bugs.mysql.com/bug.php?id=113113 (Build failure with
@@ -414,13 +414,13 @@ mysql_export_environment_helpers() {
 				"-DCMAKE_CXX_COMPILER=$brew_opt/llvm@$v/bin/clang++" \
 				"-DCMAKE_AR=$brew_opt/llvm@$v/bin/llvm-ar"
 		done
-		export MYCLANG=("-DCMAKE_C_COMPILER=$brew_opt/llvm/bin/clang"
+		declare -ga MYCLANG=("-DCMAKE_C_COMPILER=$brew_opt/llvm/bin/clang"
 			"-DCMAKE_CXX_COMPILER=$brew_opt/llvm/bin/clang++"
 			"-DCMAKE_AR=$brew_opt/llvm/bin/llvm-ar")
 		declare -r gcc_prefix="$brew/bin/"
 
 		declare -r emd_libdir="$brew_opt/libeatmydata/lib/"
-		export MTR_EMD=(
+		declare -ga MTR_EMD=(
 			"--mysqld-env=DYLD_LIBRARY_PATH=$emd_libdir"
 			"--mysqld-env=DYLD_FORCE_FLAT_NAMESPACE=1"
 			"--mysqld-env=DYLD_INSERT_LIBRARIES=$emd_libdir/libeatmydata.dylib")
@@ -444,17 +444,17 @@ mysql_export_environment_helpers() {
 			declare -a fb_common=()
 		fi
 
-		export MY8030_MAX_CORE_DUMP_FLAGS=()
+		declare -ga MY8030_MAX_CORE_DUMP_FLAGS=()
 		for ((v = 12; v <= newest_llvm; ++v)); do
 			mysql_export_array "MYCLANG$v" "-DCMAKE_C_COMPILER=clang-$v" \
 				"-DCMAKE_CXX_COMPILER=clang++-$v"
 		done
-		export MYCLANG=("-DCMAKE_C_COMPILER=clang"
+		declare -ga MYCLANG=("-DCMAKE_C_COMPILER=clang"
 			"-DCMAKE_CXX_COMPILER=clang++")
 		declare -r gcc_prefix=
 
 		# FIXME(laurynas): incorrect for aarch64
-		export MTR_EMD=(
+		declare -ga MTR_EMD=(
 			"--mysqld-env=LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libeatmydata.so")
 	fi
 
@@ -464,7 +464,7 @@ mysql_export_environment_helpers() {
 		mysql_export_array "MYGCC$v" "-DCMAKE_C_COMPILER=${gcc_prefix}gcc-$v" \
 			"-DCMAKE_CXX_COMPILER=${gcc_prefix}g++-$v"
 	done
-	export MYSAN=("-DWITH_ASAN=ON" "-DWITH_ASAN_SCOPE=ON" "-DWITH_UBSAN=ON")
+	declare -ga MYSAN=("-DWITH_ASAN=ON" "-DWITH_ASAN_SCOPE=ON" "-DWITH_UBSAN=ON")
 
 	# Common building blocks
 
@@ -582,43 +582,43 @@ mysql_export_environment_helpers() {
 	mysql_export_version 8.0.37 debug release
 	mysql_export_version 8.0.36 debug release
 
-	export PS8036D=("${MY8036D[@]}" "${ps_common[@]}")
+	declare -ga PS8036D=("${MY8036D[@]}" "${ps_common[@]}")
 
-	export FB8036D=("${MY8036D[@]}" "${fb_common[@]}")
-	export FB8036=("${MY8036[@]}" "${fb_common[@]}")
+	declare -ga FB8036D=("${MY8036D[@]}" "${fb_common[@]}")
+	declare -ga FB8036=("${MY8036[@]}" "${fb_common[@]}")
 
 	mysql_export_version 8.0.35 debug release
 
-	export PS8035D=("${MY8035D[@]}" "${ps_common[@]}")
+	declare -ga PS8035D=("${MY8035D[@]}" "${ps_common[@]}")
 
 	mysql_export_version 8.0.34 debug release
 
-	export PS8034D=("${MY8034D[@]}" "${ps_common[@]}")
+	declare -ga PS8034D=("${MY8034D[@]}" "${ps_common[@]}")
 
 	mysql_export_version 8.0.33 debug release
 	mysql_export_version 8.0.32 debug release
 
-	export FB8032D=("${MY8032D[@]}" "${fb_common[@]}")
-	export FB8032=("${MY8032[@]}" "${fb_common[@]}")
+	declare -ga FB8032D=("${MY8032D[@]}" "${fb_common[@]}")
+	declare -ga FB8032=("${MY8032[@]}" "${fb_common[@]}")
 
 	mysql_export_version 8.0.31 debug
 	mysql_export_version 8.0.30 debug
 	mysql_export_version 8.0.29 debug
 	mysql_export_version 8.0.28 release debug
 
-	export FB8028=("${MY8028[@]}" "${fb_common[@]}" "${fb8028_extra[@]}")
-	export FB8028D=("${MY8028D[@]}" "${fb_common[@]}" "${fb8028_extra[@]}")
+	declare -ga FB8028=("${MY8028[@]}" "${fb_common[@]}" "${fb8028_extra[@]}")
+	declare -ga FB8028D=("${MY8028D[@]}" "${fb_common[@]}" "${fb8028_extra[@]}")
 
 	mysql_export_version 8.0.27 debug
 	mysql_export_version 8.0.26 release debug
 
-	export FB8026=("${MY8026[@]}" "${fb_common[@]}")
-	export FB8026D=("${MY8026D[@]}" "${fb_common[@]}")
+	declare -ga FB8026=("${MY8026[@]}" "${fb_common[@]}")
+	declare -ga FB8026D=("${MY8026D[@]}" "${fb_common[@]}")
 
 	mysql_export_version 8.0.18 release debug
 
-	export MARIA108=("${cmake_release[@]}" "${maria_common[@]}")
-	export MARIA108D=("${cmake_debug[@]}" "${maria_common[@]}")
+	declare -ga MARIA108=("${cmake_release[@]}" "${maria_common[@]}")
+	declare -ga MARIA108D=("${cmake_debug[@]}" "${maria_common[@]}")
 }
 
 mysql_determine_flavor() {
