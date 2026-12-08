@@ -133,6 +133,102 @@ done
                     (0, [pin, pin, ""], ""),
                 )
 
+    def test_no_configuration_mutes_unknown_warnings_in_cxx_probes(self):
+        """CMake's warning probes compile with CMAKE_CXX_FLAGS alone."""
+        result = run_sourced_zsh(
+            EACH_CONFIGURATION + r"""
+    cxx_flags=("${(@M)args:#-DCMAKE_CXX_FLAGS=*}")
+    [[ ${#cxx_flags} == 1 && $cxx_flags[1] != *-Wno-unknown-warning-option* ]] ||
+        print -r -- "$name"
+done
+""",
+            "mysql-cxx-probe-flags-test",
+        )
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
+
+    def test_macos_clang_workarounds_at_range_bounds(self):
+        """Check which C++ flag variables carry each Clang workaround.
+
+        The compatibility flag and the options that need it stay out of
+        CMAKE_CXX_FLAGS, which CMake's warning probes use.
+        """
+        presets = (
+            "MY8031D",
+            "MY8032",
+            "MY8034",
+            "MY8035",
+            "MY8043",
+            "MY8044",
+            "MY8045",
+            "MY8046",
+            "MY8413",
+            "MY900",
+            "MY901",
+            "MY910",
+            "MY940",
+            "MY950",
+        )
+        result = run_sourced_zsh(
+            r"""
+set -eu
+OSTYPE=darwin
+source "$1"
+shift
+for preset in "$@"; do
+    args=("${(@P)preset}")
+    for arg in "${(@M)args:#-DCMAKE_C*_FLAGS*=*}"; do
+        print -r -- "$preset ${arg#-DCMAKE_}"
+    done
+done
+""",
+            "mysql-clang-warning-test",
+            *presets,
+        )
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        flags = dict(line.split("=", 1) for line in result.stdout.splitlines())
+        for preset in presets:
+            covered = preset not in ("MY8031D", "MY950")
+            self.assertEqual(
+                flags[f"{preset} C_FLAGS"].split().count("-Wno-unknown-warning-option"),
+                preset in ("MY8046", "MY8413"),
+                preset,
+            )
+            for kind in ("CXX_FLAGS", "CXX_FLAGS_DEBUG", "CXX_FLAGS_RELEASE"):
+                with self.subTest(preset=preset, kind=kind):
+                    options = flags[f"{preset} {kind}"].split()
+                    # The only check that cxx_release reaches _RELEASE alone.
+                    self.assertEqual(
+                        options.count("-Wno-nonnull"),
+                        kind == "CXX_FLAGS_RELEASE" and preset != "MY8031D",
+                    )
+                    for warning in (
+                        "-Wno-unknown-warning-option",
+                        "-Wno-uninitialized-const-pointer",
+                        "-Wno-unnecessary-virtual-specifier",
+                    ):
+                        self.assertEqual(
+                            options.count(warning), covered and kind != "CXX_FLAGS"
+                        )
+                    self.assertEqual(
+                        options.count("-Wno-invalid-specialization"),
+                        preset in ("MY8044", "MY8045", "MY8046")
+                        and kind != "CXX_FLAGS",
+                    )
+                    self.assertEqual(
+                        options.count("-Wno-conditional-uninitialized"),
+                        covered and preset not in ("MY900", "MY901"),
+                    )
+                    self.assertEqual(
+                        options.count("-Wno-deprecated-copy-with-dtor"),
+                        preset in ("MY8032", "MY8034") and kind != "CXX_FLAGS",
+                    )
+                    self.assertEqual(
+                        options.count("-Wno-unused-but-set-variable"),
+                        preset
+                        not in ("MY8031D", "MY8035", "MY8043", "MY8044", "MY8045")
+                        and (preset == "MY950" or kind != "CXX_FLAGS"),
+                    )
+
     def test_only_8026_debug_builds_disable_debug_extname(self):
         """The 8.0.26 debug option reaches its debug builds and no other."""
         result = run_sourced_zsh(

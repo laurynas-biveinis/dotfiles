@@ -335,38 +335,56 @@ mysql_export_environment_helpers() {
 		# harness filesystem.h: empty @throws
 		# LLVM 23: variable_length_integers.h @tparam
 		mysql_add_comp_flags "8.4.9" "8.4.13" "cxx" "-Wno-documentation"
-		# The cxx -Wno-unknown-warning-option below makes libmysql's C++
-		# probe accept -Wmissing-profile, which clang lacks, and add
-		# -Wno-missing-profile to the C file api_test.c, where -Werror
-		# rejects it. Keep this range equal to that flag's.
+		# These presets used to suppress unknown warnings in C++ probes.
+		# With a cached positive result for -Wmissing-profile, libmysql
+		# still passes -Wno-missing-profile to the C file api_test.c.
 		# https://bugs.mysql.com/bug.php?id=120650
-		mysql_add_comp_flags "8.0.46" "8.4.13" "c" \
-			"-Wno-unknown-warning-option"
+		mysql_add_comp_flags "8.0.46" "8.4.13" "c" "-Wno-unknown-warning-option"
+		# https://bugs.mysql.com/bug.php?id=120653
+		mysql_add_comp_flags "8.0.46" "8.4.13" "cxx" "-Wno-format" \
+			"-Wno-missing-format-attribute"
+		# Every version before 9.5.0 has the -Wuninitialized-const-pointer
+		# and -Wunnecessary-virtual-specifier code behind bugs 119239 and
+		# 119242; 9.5.0 fixed both. Versions before 8.0.32 are not kept
+		# buildable with Clang 21. LLVM 20 and older lack these warnings.
+		# Keep their compatibility flag out of CMake's C++ probes, or they
+		# accept -Wmissing-profile and libmysql passes -Wno-missing-profile
+		# to the C file api_test.c, which -Werror rejects without the C
+		# workaround above. Register any option that needs this flag in the
+		# loop too, never as cxx: CMAKE_CXX_FLAGS would carry it into the
+		# probes without the flag, and its unknown warning option fails
+		# every probe.
+		# https://bugs.mysql.com/bug.php?id=119239
+		# https://bugs.mysql.com/bug.php?id=119242
+		declare flag_type
+		for flag_type in cxx_debug cxx_release; do
+			mysql_add_comp_flags "8.0.32" "9.4.0" "$flag_type" \
+				"-Wno-uninitialized-const-pointer" "-Wno-unnecessary-virtual-specifier" \
+				"-Wno-unknown-warning-option"
+			# LLVM 12 lacks both options.
+			mysql_add_comp_flags "8.0.32" "8.0.34" "$flag_type" \
+				"-Wno-unused-but-set-variable" "-Wno-deprecated-copy-with-dtor"
+			# https://bugs.mysql.com/bug.php?id=119238
+			# LLVM 19 and older lack the option.
+			mysql_add_comp_flags "8.0.44" "8.0.46" "$flag_type" \
+				"-Wno-invalid-specialization"
+			# https://bugs.mysql.com/bug.php?id=120650
+			# LLVM 23: pars0grm.cc yynerrs. LLVM 12 lacks the option.
+			mysql_add_comp_flags "8.0.46" "9.4.0" "$flag_type" \
+				"-Wno-unused-but-set-variable"
+		done
 		# https://bugs.mysql.com/bug.php?id=120650
 		# LLVM 23: pars0grm.cc yynerrs
-		mysql_add_comp_flags "8.0.46" "26.10.0" "cxx" \
-			"-Wno-unused-but-set-variable"
-		declare -a -r cxx_new_clang_warnings=(
-			# https://bugs.mysql.com/bug.php?id=120653
-			"-Wno-format"
-			"-Wno-missing-format-attribute"
-			# https://bugs.mysql.com/bug.php?id=119239
-			"-Wno-uninitialized-const-pointer"
-			# https://bugs.mysql.com/bug.php?id=119242
-			"-Wno-conditional-uninitialized"
-			"-Wno-unnecessary-virtual-specifier"
-			# Some of warning options missing in LLVM 18
-			"-Wno-unknown-warning-option"
-		)
-		mysql_add_comp_flags "8.0.46" "8.4.13" "cxx" \
-			"${cxx_new_clang_warnings[@]}"
+		mysql_add_comp_flags "9.5.0" "26.10.0" "cxx" "-Wno-unused-but-set-variable"
+		# https://bugs.mysql.com/bug.php?id=119242
+		# 8.x: pkt in native_password_auth_client_nonblocking, removed in 9.0.0.
+		# 9.1.0-9.4.0: from_field in find_order_in_list. 9.0.x has neither.
+		mysql_add_comp_flags "8.0.32" "8.4.13" "cxx" "-Wno-conditional-uninitialized"
+		mysql_add_comp_flags "9.1.0" "9.4.0" "cxx" "-Wno-conditional-uninitialized"
 		# https://bugs.mysql.com/bug.php?id=121385
 		mysql_add_comp_flags "8.0.43" "8.0.46" "cxx" "-Wno-unused-result"
 		mysql_add_comp_flags "8.4.6" "8.4.13" "cxx" "-Wno-unused-result"
 		mysql_add_comp_flags "9.4.0" "26.10.0" "cxx" "-Wno-unused-result"
-		# https://bugs.mysql.com/bug.php?id=119238
-		mysql_add_comp_flags "8.0.44" "8.0.46" "cxx" \
-			"-Wno-invalid-specialization"
 		mysql_add_cmake_flags "8.0.18" "8.0.18" "any" \
 			"-DWITH_ZSTD=bundled" "-DWITH_PROTOBUF=bundled"
 		mysql_add_cmake_flags "8.0.18" "8.0.28" "any" \
@@ -388,9 +406,6 @@ mysql_export_environment_helpers() {
 		mysql_add_comp_flags "8.0.18" "8.0.28" cxx \
 			"${cxx_old_source_clang_warnings[@]}"
 		mysql_add_comp_flags "8.0.31" "8.0.31" cxx "-Wno-deprecated-declarations"
-		mysql_add_comp_flags "8.0.32" "8.0.34" cxx \
-			"-Wno-unused-but-set-variable" \
-			"-Wno-deprecated-copy-with-dtor"
 		mysql_add_comp_flags "8.0.36" "8.0.36" cxx "-Wno-unused-variable"
 
 		declare -a maria_common=(
