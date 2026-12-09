@@ -254,8 +254,7 @@ done
                     )
                     self.assertEqual(
                         options.count("-Wno-unused-but-set-variable"),
-                        preset
-                        not in ("MY8031D", "MY8035", "MY8043", "MY8044", "MY8045")
+                        preset != "MY8031D"
                         and (preset == "MY950" or kind != "CXX_FLAGS"),
                     )
 
