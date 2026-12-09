@@ -20,20 +20,20 @@ first repository observation, deriving `<topic>` from the request and working
 directory because no diff is known yet, then suffixing it as
 [review topic](../inspect-changes/references/topic.md) prescribes. Read
 [concurrent changes](references/concurrency.md) and capture its initial
-repository record. Then read
-[history and scope](references/history.md) to establish the original target,
-initialize the unreviewed stack, and preserve the user's work. Use the
-scope-selection rules from `inspect-changes` once, without running a review
-during selection. Initially only the requested scope is unreviewed.
+repository record. Then read [history and scope](references/history.md) to
+establish the original target, initialize the unreviewed stack, and preserve the
+user's work. Use the scope-selection rules from `inspect-changes` once, without
+running a review during selection. Initially only the requested scope is
+unreviewed.
 
 Record the original endpoint, current logical entries and their SHAs or
 uncommitted layers, scope filters, review states, inspection paths, finding
 dispositions, resolution dependencies, and tracking results. Keep the repository
-record, in-flight mutations, recovery copies and restoration obligations, and pending
-concurrent changes in this ledger as the concurrency reference specifies.
-Keep a cumulative list of records created for off-path findings, with their
-returned URLs/Org URIs; later completion or reclassification never removes an
-item from that list.
+record, in-flight mutations, recovery copies and restoration obligations, and
+pending concurrent changes in this ledger as the concurrency reference
+specifies. Keep a cumulative list of records created for off-path findings, with
+their returned URLs/Org URIs; later completion or reclassification never removes
+an item from that list.
 
 Before each reviewer dispatch, rewrite `/tmp/review-changes-<topic>-known.md`
 with one line per ledger finding whose current disposition is
