@@ -331,10 +331,6 @@ mysql_export_environment_helpers() {
 		# https://bugs.mysql.com/bug.php?id=119246
 		mysql_add_comp_flags "8.0.32" "9.6.0" "cxx_release" "-Wno-nonnull"
 		mysql_add_comp_flags "9.0.0" "9.0.1" "cxx" "-Wno-unused-lambda-capture"
-		# https://bugs.mysql.com/bug.php?id=117299
-		# harness filesystem.h: empty @throws
-		# LLVM 23: variable_length_integers.h @tparam
-		mysql_add_comp_flags "8.4.9" "8.4.13" "cxx" "-Wno-documentation"
 		# These presets used to suppress unknown warnings in C++ probes.
 		# With a cached positive result for -Wmissing-profile, libmysql
 		# still passes -Wno-missing-profile to the C file api_test.c.
@@ -517,11 +513,11 @@ mysql_export_environment_helpers() {
 	mysql_add_cmake_flags "8.0.33" "${max_version}" any \
 		"-DFORCE_COLORED_OUTPUT=ON"
 
-	# Workaround https://bugs.mysql.com/bug.php?id=117299
-	# (ddl0bulk.h:236:15: error: parameter 'prebuilt' not found in the
-	# function declaration [-Werror,-Wdocumentation])
-	mysql_add_comp_flags "8.4.5" "8.4.5" cxx "-Wno-documentation"
-	mysql_add_comp_flags "9.0.0" "9.2.0" cxx "-Wno-documentation"
+	# LLVM 23 rejects @tparam Type in variable_length_integers.h throughout
+	# this range. https://bugs.mysql.com/bug.php?id=117299 also covers
+	# filesystem.h's missing @throws description (8.3.0-9.1.0) and
+	# ddl0bulk.h's stale @param prebuilt (9.2.0).
+	mysql_add_comp_flags "8.3.0" "9.6.0" cxx "-Wno-documentation"
 
 	mysql_add_comp_flags "9.1.0" "9.1.0" cxx "-Wno-unused-const-variable"
 

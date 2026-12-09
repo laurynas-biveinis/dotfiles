@@ -146,6 +146,36 @@ done
         )
         self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
 
+    def test_serialization_documentation_workaround(self):
+        """The C++ presets cover the LLVM 23 @tparam site on both platforms."""
+        affected = ("MY830", "MY840", "MY846", "MY849", "MY930", "MY960")
+        presets = ("MY820", *affected, "MY970")
+        for platform in ("darwin", "linux-gnu"):
+            with self.subTest(platform=platform):
+                result = run_sourced_zsh(
+                    r"""
+set -eu
+OSTYPE=$2
+source "$1"
+shift 2
+for preset in "$@"; do
+    args=("${(@P)preset}")
+    print -r -- "${args[(r)-DCMAKE_CXX_FLAGS=*]}"
+done
+""",
+                    "mysql-documentation-test",
+                    platform,
+                    *presets,
+                )
+                self.assertEqual((result.returncode, result.stderr), (0, ""))
+                for preset, flags in zip(
+                    presets, result.stdout.splitlines(), strict=True
+                ):
+                    options = flags.split("=", 1)[1].split()
+                    self.assertEqual(
+                        options.count("-Wno-documentation"), preset in affected, preset
+                    )
+
     def test_macos_clang_workarounds_at_range_bounds(self):
         """Check which C++ flag variables carry each Clang workaround.
 
