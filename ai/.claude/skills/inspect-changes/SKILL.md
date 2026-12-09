@@ -582,10 +582,14 @@ reply validation, dedup, rejection, or provisional-analysis fallback.
 
 The draft, verify, and analyze sub-steps each run
 as a subagent spawned via the **Agent tool** (`subagent_type: general-purpose`)
-— never via `Skill(...)`, which serializes forked invocations and
-would run a per-finding "batch" one at a time. The Agent call's own parameters
+— never via `Skill(...)`, which each child's `disable-model-invocation: true`
+disables: a Skill launch could load a registered copy other than the
+`<skills-dir>` one below, and would run a per-finding "batch" one at a time.
+If such a launch is refused anyway, dispatch the step as below: the refusal's
+advice to have the user run it, or not to replicate its workflow, is written
+for user-only skills and does not apply here. The Agent call's own parameters
 and the prompt below are authoritative; each child SKILL.md is read as plain
-instructions, so its frontmatter (`allowed-tools`) is documentation of
+instructions, so its `allowed-tools` frontmatter is documentation of
 intent only, not enforced; the child Bash lists mirror the top-level's Git
 entries and move with them, and what actually gates a sub-step's Git commands
 is the session's own permissions, so a command may prompt regardless of any

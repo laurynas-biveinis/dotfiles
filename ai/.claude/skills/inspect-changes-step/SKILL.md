@@ -4,6 +4,7 @@ description: >-
   Internal step of inspect-changes: perform one code-review pass over a
   given scope and return the draft findings.
 user-invocable: false
+disable-model-invocation: true
 allowed-tools: >-
   Bash(git status:*)
   Bash(git merge-base:*)

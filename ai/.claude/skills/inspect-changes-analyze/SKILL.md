@@ -4,6 +4,7 @@ description: >-
   Internal step of inspect-changes: deeply analyze one kept finding and
   return its analysis (or a rejection).
 user-invocable: false
+disable-model-invocation: true
 allowed-tools: >-
   Bash(git status:*)
   Bash(git merge-base:*)
