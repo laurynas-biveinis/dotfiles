@@ -15,9 +15,11 @@ function fetch_and_maintain_repo() {
 	declare -r fullpath="$WORK_SRC_ROOT/$repo"
 	echo "Fetching & GCing $fullpath..."
 	pushd "$fullpath" || return
-	git fetch --all
-	git gc --quiet
+	declare -i fetch_status=0
+	git fetch --all || fetch_status=1
+	git gc --quiet || fetch_status=1
 	popd || return
+	return "$fetch_status"
 }
 
 function pull_worktree() {
@@ -30,9 +32,9 @@ function pull_worktree() {
 	if cf_off; then
 		had_include=1
 	fi
-	{ git pull && git submodule update; } || pull_status=$?
+	{ git pull && git submodule update; } || pull_status=1
 	if ((had_include)); then
-		cf_on
+		cf_on || pull_status=1
 	fi
 	popd || return
 	return "$pull_status"
@@ -57,7 +59,13 @@ function build_tree() {
 }
 
 build_worktree() (
-	declare -ir workaround_ssl=$1
+	cd "$1" || return 1
+	declare -i workaround_ssl
+	if ! workaround_ssl=$(mysql_need_openssl_unlink_workaround); then
+		print -ru2 -- "MySQL version check failed, skipping $PWD"
+		return 1
+	fi
+	declare -r workaround_ssl
 	if ! is_on_ac; then
 		echo Laptop is on battery: skipping builds in "$PWD"
 		return 0
@@ -79,30 +87,19 @@ build_worktree() (
 	return build_status
 )
 
-for repo in $WORK_REPOS_TO_PULL; do
-	fetch_and_maintain_repo "$repo"
-done
-
-for worktree in $WORK_TREES_TO_UPDATE; do
-	pull_worktree "$worktree"
-done
-
-mysql_unlink_googletest
-
 declare -i fetchworksrc_status=0
+for repo in $WORK_REPOS_TO_PULL; do
+	fetch_and_maintain_repo "$repo" || fetchworksrc_status=1
+done
+
 for worktree in $WORK_TREES_TO_UPDATE; do
-	declare full_worktree_path="$WORK_SRC_ROOT/$worktree"
-	pushd "$full_worktree_path" || exit
+	pull_worktree "$worktree" || fetchworksrc_status=1
+done
 
-	declare -i workaround_ssl
-	if ! workaround_ssl=$(mysql_need_openssl_unlink_workaround); then
-		popd
-		exit 1
-	fi
+mysql_unlink_googletest || fetchworksrc_status=1
 
-	build_worktree $workaround_ssl || fetchworksrc_status=1
-
-	popd || exit
+for worktree in $WORK_TREES_TO_UPDATE; do
+	build_worktree "$WORK_SRC_ROOT/$worktree" || fetchworksrc_status=1
 done
 
 exit "$fetchworksrc_status"

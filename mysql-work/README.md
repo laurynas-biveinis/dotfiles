@@ -63,14 +63,14 @@ I symlink these into the parent directory of all the source trees.
 - [fetchworksrc](https://github.com/laurynas-biveinis/dotfiles/blob/master/mysql-work/usr/bin/fetchworksrc):
   fetch all remotes for Git repos in the `WORK_REPOS_TO_PULL` environment
   variable; pull all the worktrees in `WORK_TREES_TO_UPDATE` and do incremental
-  builds. A failed fetch, pull, googletest unlink or MySQL version check stops
-  the script, and a failed OpenSSL lock or unlink skips that worktree's builds;
-  otherwise all builds are attempted even if one fails, restoring the OpenSSL
-  links after each worktree and the working directory after each build. If the
-  OpenSSL lock, any build, OpenSSL unlink or relink fails, the script returns
-  nonzero after the last worktree. The nightly runner still attempts all its
-  scripts and returns nonzero if any script fails. This script runs at midnight
-  on my work machine.
+  builds. If a repository update or the googletest unlink fails, builds still
+  run against the sources on disk. A failed MySQL version check, OpenSSL lock
+  or OpenSSL unlink skips only the affected worktree's builds. A failed build
+  leaves the remaining builds to run. The script restores the working directory
+  after each build, relinks OpenSSL after each worktree that needed it, and
+  returns nonzero after the last worktree if any step failed. The nightly runner
+  still attempts all its scripts and returns nonzero if any script fails. This
+  script runs at midnight on my work machine.
   Pulls temporarily disable the clang-format Git config include and restore it
   only if it was removed, including after a failed pull or submodule update.
   Clones without the include stay opted out. Interruption by a signal can still

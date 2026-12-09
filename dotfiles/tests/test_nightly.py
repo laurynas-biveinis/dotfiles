@@ -30,6 +30,16 @@ def write_executable(path, text):
     path.chmod(0o755)
 
 
+def worktree_build_calls(worktree):
+    """Return the calls a full build of one test worktree records."""
+    return (
+        f"unlink:1:{worktree}",
+        f"build:{worktree}/_build-a",
+        f"build:{worktree}/_build-b",
+        f"relink:1:{worktree}",
+    )
+
+
 class ScriptTestCase(unittest.TestCase):
     """Run a repository Zsh script in an isolated home that records calls."""
 
@@ -134,6 +144,20 @@ exit $fetch_status
 class NightlyTest(NightlyTestCase):
     """Check the nightly runner's and fetchworksrc's failure handling."""
 
+    BUILD_CALLS = (*worktree_build_calls("first"), *worktree_build_calls("second"))
+
+    def record_preparation(self):
+        """Fetch both repositories and record each preparation call."""
+        with (self.root / ".zshenv").open("a", encoding="utf-8") as startup:
+            startup.write("""
+WORK_REPOS_TO_PULL=(first second)
+git() { record "$*:${PWD:t}"; }
+cf_on() { record "restore:${PWD:t}"; }
+""")
+        (self.functions / "mysql_unlink_googletest").write_text(
+            "record googletest\n", encoding="utf-8"
+        )
+
     def test_build_outcomes(self):
         """Every build and script runs, with cleanup and an aggregate status."""
         for failed_call, expected_status in (
@@ -151,18 +175,7 @@ class NightlyTest(NightlyTestCase):
                 )
                 self.assertEqual(
                     self.recorded_calls(),
-                    [
-                        "unlink:1:first",
-                        "build:first/_build-a",
-                        "build:first/_build-b",
-                        "relink:1:first",
-                        "unlink:1:second",
-                        "build:second/_build-a",
-                        "build:second/_build-b",
-                        "relink:1:second",
-                        f"fetch-exit:{expected_status}",
-                        "after",
-                    ],
+                    [*self.BUILD_CALLS, f"fetch-exit:{expected_status}", "after"],
                 )
                 self.assertEqual(
                     result.stdout.count("Nightly completed!"), 1 - expected_status
@@ -210,11 +223,80 @@ class NightlyTest(NightlyTestCase):
             ],
         )
 
-    def test_version_check_failure_stops_fetchworksrc(self):
-        """A failed MySQL version check stops fetchworksrc but not the runner."""
+    def test_preparation_failures_still_build(self):
+        """A failed update or googletest unlink still attempts the remaining work."""
+        self.record_preparation()
+        for failed_call, expected_status in (
+            ("fetch --all:first", 1),
+            ("gc --quiet:first", 1),
+            ("pull:first", 1),
+            ("submodule update:first", 1),
+            ("restore:first", 1),
+            ("googletest", 1),
+            ("none", 0),
+        ):
+            with self.subTest(failed_call=failed_call):
+                result = self.run_nightly(failed_call)
+                self.assertEqual(
+                    result.returncode, expected_status, result.stdout + result.stderr
+                )
+                updates = [
+                    "fetch --all:first",
+                    "gc --quiet:first",
+                    "fetch --all:second",
+                    "gc --quiet:second",
+                    "pull:first",
+                    "submodule update:first",
+                    "restore:first",
+                    "pull:second",
+                    "submodule update:second",
+                    "restore:second",
+                ]
+                if failed_call == "pull:first":
+                    updates.remove("submodule update:first")
+                self.assertEqual(
+                    self.recorded_calls(),
+                    [
+                        *updates,
+                        "googletest",
+                        *self.BUILD_CALLS,
+                        f"fetch-exit:{expected_status}",
+                        "after",
+                    ],
+                )
+
+    def test_missing_worktree_skips_only_its_work(self):
+        """A missing worktree skips its fetch, pull and builds, not the next."""
+        self.record_preparation()
+        shutil.rmtree(self.root / "first")
+        result = self.run_nightly("none")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(
+            self.recorded_calls(),
+            [
+                "fetch --all:second",
+                "gc --quiet:second",
+                "pull:second",
+                "submodule update:second",
+                "restore:second",
+                "googletest",
+                *worktree_build_calls("second"),
+                "fetch-exit:1",
+                "after",
+            ],
+        )
+
+    def test_version_check_failure_skips_worktree(self):
+        """A failed version check names the skipped worktree and builds the next."""
         result = self.run_nightly("version:first")
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertEqual(self.recorded_calls(), ["fetch-exit:1", "after"])
+        self.assertIn(
+            f"version check failed, skipping {self.root / 'first'}", result.stderr
+        )
+        self.assertEqual(
+            self.recorded_calls(),
+            [*worktree_build_calls("second"), "fetch-exit:1", "after"],
+        )
 
     def test_script_failure_stops_only_that_script(self):
         """Checking a script's status must not suppress errexit inside it."""
@@ -602,8 +684,8 @@ git() {
             ),
         ):
             for failed_call, expected_status, expected_calls in (
-                ("pull", 23, ["pull"]),
-                ("submodule update", 23, ["pull", "submodule update"]),
+                ("pull", 1, ["pull"]),
+                ("submodule update", 1, ["pull", "submodule update"]),
                 ("none", 0, ["pull", "submodule update"]),
             ):
                 with self.subTest(includes=includes, failed_call=failed_call):
@@ -644,7 +726,7 @@ git() {
             "mysql-work/usr/bin/fetchworksrc",
             {**self.env, "FETCHWORKSRC_TEST_FAILED_CALL": "none"},
         )
-        self.assertEqual(result.returncode, 47, result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertEqual(self.recorded_calls(), ["pull", "submodule update"])
 
 
