@@ -97,7 +97,10 @@ record() {
     print -r -- "$1" >> "$NIGHTLY_TEST_CALLS"
     [[ $1 != "$NIGHTLY_TEST_FAILED_CALL"* ]]
 }
-ninja() { record "build:${PWD:h:t}/${PWD:t}"; }
+ninja() {
+    print -ru2 -- "ninja:${PWD:h:t}/${PWD:t}"
+    record "build:${PWD:h:t}/${PWD:t}"
+}
 """,
             encoding="utf-8",
         )
@@ -159,7 +162,8 @@ cf_on() { record "restore:${PWD:t}"; }
         )
 
     def test_build_outcomes(self):
-        """Every build and script runs, with cleanup and an aggregate status."""
+        """Every build and script runs, with cleanup and an aggregate status, and a
+        failed build is named on stderr."""
         for failed_call, expected_status in (
             ("build:first/_build-a", 1),
             ("build:first/_build-b", 1),
@@ -183,6 +187,25 @@ cf_on() { record "restore:${PWD:t}"; }
                 self.assertEqual(
                     result.stderr.count("Nightly completed with failures!"),
                     expected_status,
+                )
+                expected_stderr = []
+                for call in self.BUILD_CALLS:
+                    step, _, target = call.partition(":")
+                    if step != "build":
+                        continue
+                    expected_stderr.append(f"ninja:{target}")
+                    if call == failed_call:
+                        build_dir = self.root / target
+                        expected_stderr.append(
+                            f"fetchworksrc: build of {build_dir} failed (above)"
+                        )
+                self.assertEqual(
+                    [
+                        line
+                        for line in result.stderr.splitlines()
+                        if line.startswith(("ninja:", "fetchworksrc: build of "))
+                    ],
+                    expected_stderr,
                 )
 
     def test_worktree_without_build_dirs(self):

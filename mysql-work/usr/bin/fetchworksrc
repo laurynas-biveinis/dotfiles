@@ -78,7 +78,10 @@ build_worktree() (
 	declare build_dir
 	if mysql_maybe_unlink_openssl $workaround_ssl; then
 		for build_dir in "$PWD"/_build-*(N/); do
-			build_tree "$build_dir" || build_status=1
+			build_tree "$build_dir" || {
+				print -ru2 -- "fetchworksrc: build of $build_dir failed (above)"
+				build_status=1
+			}
 		done
 	else
 		build_status=1

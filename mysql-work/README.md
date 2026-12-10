@@ -65,12 +65,12 @@ I symlink these into the parent directory of all the source trees.
   variable; pull all the worktrees in `WORK_TREES_TO_UPDATE` and do incremental
   builds. If a repository update or the googletest unlink fails, builds still
   run against the sources on disk. A failed MySQL version check, OpenSSL lock
-  or OpenSSL unlink skips only the affected worktree's builds. A failed build
-  leaves the remaining builds to run. The script restores the working directory
-  after each build, relinks OpenSSL after each worktree that needed it, and
-  returns nonzero after the last worktree if any step failed. The nightly runner
-  still attempts all its scripts and returns nonzero if any script fails. This
-  script runs at midnight on my work machine.
+  or OpenSSL unlink skips only the affected worktree's builds. When a build
+  fails, the script logs its directory to stderr and runs the remaining builds.
+  It restores the working directory after each build, relinks OpenSSL after each
+  worktree that needed it, and returns nonzero after the last worktree if any
+  step failed. The nightly runner still attempts all its scripts and returns
+  nonzero if any script fails. This script runs at midnight on my work machine.
   Pulls temporarily disable the clang-format Git config include and restore it
   only if it was removed, including after a failed pull or submodule update.
   Clones without the include stay opted out. Interruption by a signal can still
