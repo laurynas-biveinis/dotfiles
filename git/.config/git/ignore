@@ -1,6 +1,6 @@
 # C & C++ LSP
 compile_commands.json
-.clangd/
+**/.cache/clangd/
 
 # Emacs Projectile
 .projectile-cache.eld
