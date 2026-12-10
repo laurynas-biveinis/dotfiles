@@ -504,7 +504,8 @@ record per line: the draft files `/tmp/inspect-changes-<topic>-draft-<N>.jsonl`
 except three. The state file's `claim` placeholder is replaced once, by the
 review basis; later writes append.
 `/tmp/inspect-changes-<topic>-summary.md` holds one assembly's prose rather
-than review evidence, and is rewritten when Phase 4 runs again (drift at
+than review evidence, and is rewritten when Phase 4's final check records a
+note the prose does not yet reflect, or when Phase 4 runs again (drift at
 its final check, or resume). `/tmp/inspect-changes-<topic>-verdict-<ID>.json`,
 the analyst's copy of a kept verdict, is written whole by `verify-record` before
 that verdict is recorded, so a retry after an interrupted call replaces it; once
@@ -1332,7 +1333,9 @@ evidence, under the original basis.
 
 Write the Summary's prose to `/tmp/inspect-changes-<topic>-summary.md`: the
 2–4 sentences and every Summary item below that only the orchestration knows,
-including the repository-state observation limit.
+including what [repository state](references/repository-state.md) says to
+state in the report. If the second check records a note the prose does not
+yet reflect, rewrite the prose before running `assemble`.
 After the second check, run `assemble <prefix> --status <status>`, with
 `converged` or `incomplete` per the Result contract, which writes
 `/tmp/inspect-changes-<topic>.md`. Add `--merge combined` for a combined merge
