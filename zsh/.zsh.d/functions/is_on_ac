@@ -1,9 +1,7 @@
 # -*- mode: sh; sh-shell: zsh; -*-
 
 function is_on_ac() {
-    local UNAME_OUT
-    UNAME_OUT="$(uname -s)"
-    if [[ "$UNAME_OUT" == "Darwin" ]]; then
+    if [[ $OSTYPE == darwin* ]]; then
         if [[ $(pmset -g ps | head -1) =~ "AC Power" ]]; then
             true
         else
