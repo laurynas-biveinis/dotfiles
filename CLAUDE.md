@@ -56,7 +56,7 @@ See the `shell-dev` skill for the portable rules; these are how they land here.
   - anything actually executed loses the `~/.zshenv` `PATH` that supplies
     `brew`, the `asdf` shims and `~/usr/bin`;
   - the scripts that `source` a virtualenv activate script —
-    `setup-macos-python.sh`, `setup-macos-cpp.sh`, `setup-macos-mysql-work.sh` —
+    `setup-macos-python.sh` and `setup-macos-cpp.sh` —
     hit two independent shellcheck walls the Zsh shebang hides. `#!/bin/sh`
     makes `source` itself an error (`SC3046`, `warning`; neither `check.sh` nor
     super-linter sets an `-S` floor), so the body needs `.` first — `a3c81b160`
@@ -64,13 +64,9 @@ See the `shell-dev` skill for the portable rules; these are how they land here.
     `setup-macos-cmake.sh` (today `setup-macos-cpp.sh`), and `6d2b8e63e`
     reverted the shebang the same day rather than converting `source`.
     `#!/bin/bash` keeps `source` verbatim and is the cheaper per-file answer.
-    Neither shebang clears the second wall: `-x` follows the sourced path, so
-    where it is unreadable — every CI runner for the `/opt/virtualenvs` two, and
-    everywhere for the `~`-prefixed one — the file needs a `# shellcheck`
-    directive: `source=` to point `-x` at a file, such as `source=/dev/null`,
-    or a `disable=` — `SC1091` for a constant
-    absolute path, as `rust/.zsh.d/env/rust.sh` carries, `SC1090` for a
-    non-constant one.
+    ShellCheck's `-x` follows sourced files. CI lacks the activation scripts
+    under `/opt/virtualenvs`, so those lines need `# shellcheck disable=SC1091`
+    when migrated.
 - Sourced rather than executed: `elisp-env.sh`, `zsh/.zshenv`,
   `*/.zsh.d/{env,rc}/*`, `zsh/.zsh.d/paths`, and `zsh/.p10k.zsh`.
   The Git and Emacs hooks have POSIX bodies and `#!/bin/sh` shebangs. The

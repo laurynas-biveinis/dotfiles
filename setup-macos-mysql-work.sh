@@ -1,6 +1,10 @@
-#!/bin/zsh
+#!/bin/sh
 
-set -euo pipefail
+set -eu
+
+# Not actually meant for running as an invoked script, but rather as a sequence
+# of steps to consult and copy and paste into the terminal, and to do some
+# unscripted steps manually.
 
 # Do setup-macos-python.sh first
 
@@ -35,7 +39,8 @@ DBD_MYSQL_CONFIG=/opt/homebrew/opt/mysql-client@8.0/bin/mysql_config \
 # Python
 mkdir ~/vilniusdb
 virtualenv ~/vilniusdb/mysql-python-env
-source ~/vilniusdb/mysql-python-env/bin/activate
+# shellcheck disable=SC1090
+. ~/vilniusdb/mysql-python-env/bin/activate
 # https://github.com/orgs/Homebrew/discussions/5547#discussioncomment-10292879
 PKG_CONFIG_PATH=/opt/homebrew/opt/mysql-client@8.0/lib/pkgconfig \
 	pip install --force-reinstall --no-cache mysqlclient

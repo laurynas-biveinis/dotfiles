@@ -54,6 +54,7 @@ readonly SHELL_FILES=(
 	setup-cpu-benchmark.sh
 	setup-macos-emacs.sh
 	setup-macos-mail.sh
+	setup-macos-mysql-work.sh
 	setup-macos.sh
 	setup-ubuntu-mbp-late-2013.sh
 	setup-ubuntu-mysql-work.sh
@@ -82,7 +83,6 @@ readonly ZSH_ROOT_FILES=(
 	setup-macos-cpp.sh
 	setup-macos-gh.sh
 	setup-macos-git.sh
-	setup-macos-mysql-work.sh
 	setup-macos-python.sh
 	setup-macos-rust.sh
 )
