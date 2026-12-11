@@ -158,39 +158,81 @@ precedence over retry exhaustion and every normal continuation path.
   the final return check, issue the incomplete report instead of returning
   the assembled converged result.
 
-Once stopped, this topic cannot become converged even if the repository
-returns to its former state. A new review uses a fresh topic and no prior
-finding corpus as input; caller inputs, known findings included, carry over.
+A return to the former repository state does not clear a stop. Only the
+caller-reconciled resume below can retire a post-dispatch drift stop.
 Remote-tracking refs describe only local knowledge of publication; these checks
 do not fetch or detect a push from another clone until a local ref changes, and
 preserve Phase 3's publication caveat.
 
 ## Resume
 
-A resume is any continuation that reconstructs a review from its scratch
-files after an interruption or loss of in-memory orchestration state. Before
-using its drafts, verdicts, analyses, or cached placement, read its state and
-limitations files. Re-run Scope from the saved original request, including
-precedence, conflict/merge guards, exclusions, and baseline derivation, with
-fresh guard observations. Do not merely re-run the old selected command.
-When default precedence selected a revision-only scope, keep that saved
-selection instead of re-running precedence: the choice stands, as
+A resume continues a review after an interruption, including a drift stop the
+caller has reconciled. Before using drafts, verdicts, analyses, or cached
+placement, read the state and limitations files and finish any interrupted
+checkpoint update below. With a post-dispatch stop outstanding, redo that
+stop's report assembly from **Check boundaries**, but not its `limitations.md`
+append, before a rule below returns or saves the report: a report already on
+disk may be missing or predate that stop. Re-run Scope from the saved original
+request, including precedence, conflict/merge guards, exclusions, and baseline
+derivation, with fresh guard observations. Do not merely re-run the old
+selected command. When default precedence selected a revision-only scope, keep
+that saved selection instead of re-running precedence: the choice stands, as
 **Check boundaries** says.
 
-Continue under the existing topic only if the newly selected normalized
-command, resolved operands, baseline, requirements, and all observations
-other than note-only ones match the saved basis and no drift stop was
-recorded. If placement was previously computed, recompute Phase 3's context
-and compare it too before reusing any analysis. Append the successful resume
-checkpoint, then recover the round and pending work by the entrypoint's
-normal rules. Existing completion limitations still preclude convergence.
+For the same topic, require the same repository and working directory,
+normalized command, resolved operands, baseline, complete scope output, caller
+requirements and known-findings snapshot, if supplied. Check against the latest
+accepted basis (initial capture or reconciled resume checkpoint). Recompute any
+previously recorded Phase 3 placement and require it to match. With no
+outstanding stop and all guarded observations matching, append the resume
+checkpoint and recover the round and pending work as usual. Every continuing
+resume redispatches each interrupted step whose reply was unaccepted, using a
+fresh reply path; a redispatch replaces the interrupted attempt and is not a
+retry. At the resumed phase's next `proposals` step, it also passes every
+accepted reply that reports proposed findings and that no `batch-<n>.jsonl`
+record names as its `source`, found from the acceptance checkpoints. With no
+dispatch recorded, treat a guarded difference, a failed guard, or a recorded
+pre-dispatch stop as a same-topic failure. With a dispatch recorded and no
+outstanding stop, take the post-dispatch drift stop of **Check boundaries** for
+a guarded difference or failed guard; the caller may reconcile it below. With
+an outstanding post-dispatch stop and no caller reconciliation, dispatch
+nothing: return that stop's `incomplete` report and leave the stop outstanding.
+Once a dispatch is recorded, these stop outcomes take precedence over a
+same-topic failure, as the refusal under **Caller-reconciled drift** does.
 
-If the basis differs other than in note-only observations, is missing (a
-recorded known-findings snapshot included), or records a drift stop, preserve
-the old files for audit and start a fresh review from that original request
-under a new topic, with no old finding corpus or cached context. Explain what
-changed.
-Do not end the resumed request as incomplete merely because the old basis
-changed. If fresh Scope instead stops (including an empty explicit staged
-scope after a commit), return its `not-run` result; never fall through to
-re-draft convergence or silently substitute a different explicit scope.
+**Caller-reconciled drift.** For a post-dispatch drift stop, the caller must
+identify the observed change and explicitly confirm it was outside scope.
+Check the stop evidence as well as the fresh observations, even if the change
+was reverted. Account for every guarded difference against the saved basis.
+Confirm the change could not affect accepted evidence, including supporting
+reads and experiments outside the selected paths. Outside the revision-only
+exception, an `assume-unchanged` or `skip-worktree` flag anywhere in the fresh
+capture fails reconciliation too, as it would stop a new capture before
+dispatch. If reconciliation or the same-topic conditions fail, including on a
+failed guard, missing evidence, or an unexplained difference, dispatch
+nothing: record the refusal in the state file and return the stopped
+`incomplete` report with `resume refused: <failed condition>` in `Reason`.
+
+1. Use the fresh Scope capture just reconciled as the new basis. Save the
+   stopped report and `limitations.md` in fresh files. Append a resume
+   checkpoint to the state file recording the caller's reconciliation, the
+   last accepted work, the paths to those copies and the capture, and the
+   lines in the saved limitations file that hold this stop. Subsequent checks
+   use this capture.
+2. Before another check or dispatch, rewrite `limitations.md` from the saved
+   copy, omitting only the recorded lines. If the checkpoint is still the last
+   state record on recovery, repeating this write produces the same file.
+   Later stops require their own reconciliation.
+3. Resume from the last accepted work under the recovery rules above. Then
+   continue the usual loop, with its limitations and iteration cap. A terminal
+   draft pass accepted before the stop does not count, since no record shows
+   what it read: observe a new one on the recaptured basis. Mention the
+   reconciliation in the report Summary, naming each untracked path the
+   reconciled capture adds to or drops from the `Scope:` line's exclusions,
+   condensed as **Scope** condenses them.
+
+If the same-topic conditions fail on a resume that no rule above stops, retain
+the old files for audit and explain why. Start a fresh topic from the original
+request and caller inputs, including known findings, with no old finding
+corpus or cached context. If fresh Scope stops (including an empty explicit
+staged scope after a commit), return its `not-run` result.

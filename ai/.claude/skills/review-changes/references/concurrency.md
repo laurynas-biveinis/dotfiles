@@ -1,8 +1,8 @@
 # Concurrent repository changes
 
 The outer workflow can reconcile changes and continue. An inner inspection
-has an immutable basis: its drift stop ends that inspection, not necessarily
-the outer run. Never accept stale inspection or validation evidence as current.
+stops at drift and can resume only on a validated basis. Never accept stale
+inspection or validation evidence as current.
 
 ## Repository record
 
@@ -11,7 +11,7 @@ or mutate. Use the observation inventory in the inspection skill's
 [Capture the basis](../../inspect-changes/references/repository-state.md#capture-the-basis),
 including refs, index entries and flags, ancestry metadata, operation state,
 and recursive submodule observations. Use this reference's storage and
-reconciliation rules instead of the inner skill's immutable-basis and stop
+reconciliation rules instead of the inner skill's boundary checks and stop
 rules. A failed observation is not an empty or unchanged state.
 
 Supplement that inventory with the per-worktree paths `CHERRY_PICK_HEAD`,
@@ -125,9 +125,16 @@ entries unhandled and return to the lowest one after reconciliation.
 If the inner stops on its repository-state check — drift or a failed state
 observation — preserve its incomplete/not-run result and reconcile even if the
 outer's next observation matches its prior record:
-the inner's detected event must not be lost. Revalidate the entry and
-redispatch through the entrypoint's reviewer-dispatch step, giving the fresh
-inner inspection none of the stopped inspection's findings. Other inner failures
+the inner's detected event must not be lost. Revalidate the entry. When a
+post-dispatch drift was demonstrably outside its scope and supporting evidence,
+resume that reviewer on its existing topic by continuing its recorded agent,
+under the usual checkpoints, with the specific change and the evidence for
+that conclusion. The inspector's
+[resume procedure](../../inspect-changes/references/repository-state.md#resume)
+validates the basis and handles pending replies. Otherwise, or if that
+continuation fails or the inspector refuses the resume, dispatch a fresh
+inspection through the entrypoint's reviewer-dispatch step, with none of the
+stopped inspection's findings. Other inner failures
 keep the entrypoint's incomplete-result handling. A converged inner result
 whose basis no longer matches the entry is stale and likewise needs a fresh
 inspection; it cannot authorize fixes or convergence on the changed state.

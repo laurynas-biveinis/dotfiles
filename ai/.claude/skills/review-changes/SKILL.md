@@ -64,7 +64,7 @@ baseline; follow the concurrency reference if the record is missing.
    incomplete if it cannot be resolved within scope.
    Before dispatch, retire an eligible entry per **Empty range members** or
    **Eliminated changes**, then restart this step for the next unhandled entry.
-1. Spawn a fresh reviewer subagent to read the sibling
+1. For a new inspection, spawn a fresh reviewer subagent to read the sibling
    `inspect-changes/SKILL.md` and follow it, supplying the current explicit
    scope and the original caller requirements. Resolve the sibling from this
    skill's installed directory, as the inner dispatch convention does. Include
@@ -76,12 +76,14 @@ baseline; follow the concurrency reference if the record is missing.
    inner subagents and scratch reports. It cannot edit the project or file
    records. When the known-findings file lists any finding, supply its path as
    `Known findings: <path>`; give it no other prior outer findings and no focus
-   steering. Wait for its result before mutating the reviewed state.
+   steering. Record its agent ID with its inspection paths as soon as the
+   spawn returns it, so a drift-stopped reviewer can be continued. Wait for its
+   result before mutating the reviewed state.
 1. Read its result envelope and final report. Only `Status: converged` supplies
    a completed inspection. For an inner repository-state stop — drift or a
    failed state observation, named in its `Reason` or limitations file —
-   reconcile under the concurrency reference and dispatch a fresh inspection
-   when cleared; never promote that stopped inspection to completed. Any other
+   follow the concurrency reference to reconcile and resume the reviewer or
+   dispatch a fresh inspection. Read the resulting envelope again. Any other
    incomplete, aborted, missing, or malformed result never counts as no
    findings; preserve its evidence and report the blocker.
    A `not-run` result also cannot establish convergence. Entries under the

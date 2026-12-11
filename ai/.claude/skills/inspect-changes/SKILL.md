@@ -49,13 +49,12 @@ Reason: <brief summary or the existing stop/abort diagnostic verbatim>
 ```
 
 `converged` means the terminal draft pass was observed to produce no surviving
-new findings and no completion limitation occurred. It can still carry kept
+new findings and no completion limitation remains. It can still carry kept
 findings: convergence describes the inspection, not whether the code is fixed.
 `not-run` covers Scope's pre-dispatch stops and a failed `claim`; `aborted`
 covers initial-draft or verification retry exhaustion and an `unreadable` or
-`unwritable` refusal after `claim`. A report assembled after
-any of the following is `incomplete`, even if a later draft pass yields no new
-findings:
+`unwritable` refusal after `claim`. A report is `incomplete` while any of
+these limitations stands, even if a later draft pass yields no new findings:
 
 - A re-draft pass exhausts its retries.
 - An analysis is skipped after retry exhaustion or a pure-deferral cap stop.
@@ -66,10 +65,12 @@ findings:
 
 At each such event append its reason to
 `/tmp/inspect-changes-<topic>-limitations.md`, preserving the existing fallback
-and assembly behavior. Read this append-only file when assembling or resuming
-a review; any entry precludes `converged`. A denied or unsafe experiment alone
-is not a completion limitation when the consuming tier finishes on read/Git
-evidence. An empty scope is never convergence.
+and assembly behavior. Read this file when assembling or resuming a review;
+any entry precludes `converged`. Only a
+[caller-reconciled resume](references/repository-state.md#resume) can retire
+a drift entry. A denied or unsafe experiment alone is not a completion
+limitation when the consuming tier finishes on read/Git evidence. An empty
+scope is never convergence.
 
 Print the status in the report as well as the return envelope, and include all
 completion limitations in its Summary. The envelope also applies to the fixed
@@ -500,9 +501,11 @@ the reply files below. The review records the script keeps are JSON Lines, one
 record per line: the draft files `/tmp/inspect-changes-<topic>-draft-<N>.jsonl`
 (findings), the verdicts files `…-verdicts-<round>.jsonl`, the analyses file
 `…-analyses.jsonl` (records of kind `analysis`, `rejected`, `corrected` or
-`skipped`) and the proposal batches `…-batch-<n>.jsonl`. Files are append-only,
-except three. The state file's `claim` placeholder is replaced once, by the
-review basis; later writes append.
+`skipped`) and the proposal batches `…-batch-<n>.jsonl`. Files are append-only
+with the following exceptions. The state file's `claim` placeholder is replaced
+once, by the review basis; later writes append. A caller-reconciled resume
+rewrites `/tmp/inspect-changes-<topic>-limitations.md` per
+**Caller-reconciled drift** in [Resume](references/repository-state.md#resume).
 `/tmp/inspect-changes-<topic>-summary.md` holds one assembly's prose rather
 than review evidence, and is rewritten when Phase 4's final check records a
 note the prose does not yet reflect, or when Phase 4 runs again (drift at
@@ -1329,7 +1332,7 @@ Summary).
 Run the [repository-state check](references/repository-state.md#check-boundaries)
 before assembly, and again before writing the report straight to its final
 path; return it once. Its drift-stop path assembles only previously accepted
-evidence, under the original basis.
+evidence, under the basis in effect before the stop.
 
 Write the Summary's prose to `/tmp/inspect-changes-<topic>-summary.md`: the
 2–4 sentences and every Summary item below that only the orchestration knows,
