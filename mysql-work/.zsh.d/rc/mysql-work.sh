@@ -667,7 +667,7 @@ mysql_determine_flavor() {
 	return 0
 }
 
-# Any arguments will passed through to CMake
+# Any arguments will be passed through to CMake
 mysql_cmake() {
 	declare -a release_flags=() debug_flags=() benchmark_flags=()
 
