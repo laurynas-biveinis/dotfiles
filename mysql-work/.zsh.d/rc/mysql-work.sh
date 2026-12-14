@@ -63,7 +63,6 @@ mysql_export_build_defaults() {
 	export MY_BUILD_DIR_PREFIX="_build-"
 }
 
-# Enable when developing
 mysql_validate_version() {
 	declare -r version="$1"
 	if ! [[ $version == <0-999>.<0-999>.<0-999> ]]; then
@@ -74,7 +73,6 @@ mysql_validate_version() {
 	return 0
 }
 
-# Enable when developing
 mysql_validate_compiler_flag_type() {
 	declare -r type="$1"
 	if ! [[ $type == (c|cxx|cxx_debug|cxx_release) ]]; then
@@ -176,7 +174,6 @@ mysql_get_comp_flags() {
 		"${(@kv)comp_flags}"
 }
 
-# Enable when developing
 mysql_validate_cmake_flag_type() {
 	declare -r type="$1"
 	if ! [[ $type == (any|any_debug|any_release) ]]; then
