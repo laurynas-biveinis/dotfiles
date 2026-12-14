@@ -89,6 +89,14 @@ class GitRmWorktreeTestCase(unittest.TestCase):
         self.assertFalse(self.worktree.exists())
         self.assert_branch_absent(self.main, branch)
 
+    def assert_module_refusal(self, result):
+        """Assert that the populated-module guard refused removal."""
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn(
+            "module has unpushed commits, a stash or a ref symlink, or cannot be read",
+            result.stderr,
+        )
+
     def assert_branch_absent(self, directory, branch="topic"):
         """Assert ref absence without treating a Git error as absence."""
         self.assertEqual(
@@ -276,20 +284,49 @@ class GitRmWorktreeRemovalTest(GitRmWorktreeTestCase):
         )
         return self.worktree / "module"
 
-    def test_preserves_submodule_only_branch_commits(self):
-        """Protect a private module branch even when its checkout is clean."""
-        module = self.create_populated_submodule()
+    def create_private_module_branch(self, module):
+        """Leave the private commit reachable only through its branch."""
         base = self.git(module, "rev-parse", "HEAD")
-        self.git(module, "switch", "-c", "private-work")
+        self.git(module, "switch", "-c", "private/work")
         self.git(module, "commit", "--allow-empty", "-m", "Unpushed work")
         commit = self.git(module, "rev-parse", "HEAD")
         self.git(module, "switch", "--detach", base)
+        return commit
+
+    def test_preserves_submodule_only_branch_commits(self):
+        """Protect a private module branch even when its checkout is clean."""
+        module = self.create_populated_submodule()
+        commit = self.create_private_module_branch(module)
         result = self.remove_worktree()
-        self.assertEqual(result.returncode, 2, result.stderr)
-        self.assertIn(
-            "module has unpushed commits or a stash, or cannot be read", result.stderr
-        )
-        self.assertEqual(self.git(module, "rev-parse", "private-work"), commit)
+        self.assert_module_refusal(result)
+        self.assertEqual(self.git(module, "rev-parse", "private/work"), commit)
+
+    def test_refuses_symlinked_submodule_ref(self):
+        """A readable ref symlink can resolve to a published commit."""
+        module = self.create_populated_submodule()
+        git_dir = Path(self.git(module, "rev-parse", "--absolute-git-dir"))
+        self.git(module, "branch", "published")
+        link = git_dir / "refs/heads/linked"
+        link.symlink_to("published")
+        result = self.remove_worktree()
+        self.assert_module_refusal(result)
+        self.assertIn("refs/heads/linked\n", result.stderr)
+        self.assertEqual(link.readlink(), Path("published"))
+
+    @unittest.skipIf(os.geteuid() == 0, "root can list mode 0111 directories")
+    def test_refuses_unreadable_submodule_ref_directory(self):
+        """Git can silently omit a private branch from rev-list --all."""
+        module = self.create_populated_submodule()
+        git_dir = Path(self.git(module, "rev-parse", "--absolute-git-dir"))
+        commit = self.create_private_module_branch(module)
+        private = git_dir / "refs/heads/private"
+        private.chmod(0o111)
+        self.addCleanup(private.chmod, 0o755)
+        with self.assertRaises(PermissionError):
+            os.listdir(private)
+        result = self.remove_worktree()
+        self.assert_module_refusal(result)
+        self.assertEqual(self.git(module, "rev-parse", "private/work^{commit}"), commit)
 
     def test_preserves_submodule_stash(self):
         """Protect a module stash even when its checkout is clean."""

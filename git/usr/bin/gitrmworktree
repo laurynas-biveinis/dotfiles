@@ -154,10 +154,18 @@ if [ $FORCE -ne 1 ] && ! git submodule --quiet foreach --recursive '
 	stash_refs=$(git for-each-ref --format="%(refname)" refs/stash 2>&1) &&
 		test -z "$stash_refs" &&
 		test "$stash_symbolic_status" -eq 1 &&
+		# rev-list --all silently skips ref directories it cannot read; find
+		# exits nonzero on them instead. Git also follows ref symlinks, which
+		# find does not, and silently drops one whose target it cannot stat,
+		# which macOS find -L also misses, so refuse any.
+		refs_dir=$(git rev-parse --git-path refs) &&
+		ref_links=$(find "$refs_dir" -type l -print) &&
+		test -z "$ref_links" &&
 		unpushed=$(git rev-list -n 1 HEAD --all --not --remotes) &&
 		test -z "$unpushed" || {
 		test -z "$stash_refs" || printf "%s\n" "$stash_refs" >&2
-		>&2 echo "$displaypath has unpushed commits or a stash, or cannot be read"
+		test -z "$ref_links" || printf "%s\n" "$ref_links" >&2
+		>&2 echo "$displaypath has unpushed commits, a stash or a ref symlink, or cannot be read"
 		exit 1
 	}
 '; then
