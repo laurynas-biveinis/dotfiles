@@ -89,14 +89,6 @@ class GitRmWorktreeTestCase(unittest.TestCase):
         self.assertFalse(self.worktree.exists())
         self.assert_branch_absent(self.main, branch)
 
-    def assert_module_refusal(self, result):
-        """Assert that the populated-module guard refused removal."""
-        self.assertEqual(result.returncode, 2, result.stderr)
-        self.assertIn(
-            "module has unpushed commits, a stash or a ref symlink, or cannot be read",
-            result.stderr,
-        )
-
     def assert_branch_absent(self, directory, branch="topic"):
         """Assert ref absence without treating a Git error as absence."""
         self.assertEqual(
@@ -116,6 +108,84 @@ class GitRmWorktreeTestCase(unittest.TestCase):
         self.git(self.main, "config", "branch.topic.remote", ".")
         self.git(self.main, "config", "branch.topic.merge", "refs/heads/base")
         return base, commit
+
+    def assert_module_refusal(self, result, path="module"):
+        """Assert that a submodule guard refused removal, naming the path."""
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn(
+            f"{path} has unpushed commits, a stash or a ref symlink, or cannot be read",
+            result.stderr.splitlines(),
+        )
+
+    def assert_inspection_refusal(self, result, path, kind="entry"):
+        """Assert that the retained-module walk refused a path it cannot trust."""
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn(
+            f"Cannot safely inspect submodule {kind} {path}",
+            result.stderr.splitlines(),
+        )
+
+    def add_submodule(self, parent, source, name):
+        """Commit a local submodule to its parent."""
+        self.git(
+            parent,
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            str(source),
+            name,
+        )
+        self.git(parent, "commit", "-am", f"Add {name}")
+
+    def create_populated_submodule(self, name="module", nested=False, embedded=False):
+        """Return a populated worktree module whose initial commit is published."""
+        source = self.root / "module-source"
+        self.git(self.root, "init", "--initial-branch=master", str(source))
+        (source / "content").write_text("original\n", encoding="utf-8")
+        self.git(source, "add", "content")
+        self.git(source, "commit", "-m", "Module initial")
+        if nested:
+            outer = self.root / "outer"
+            self.git(self.root, "init", "--initial-branch=master", str(outer))
+            self.add_submodule(outer, source, "deps/inner")
+            source = outer
+        self.add_submodule(self.main, source, name)
+        self.git(self.main, "push", "origin", "master")
+        self.create_worktree()
+        if embedded:
+            self.git(self.worktree, "clone", str(source), name)
+        else:
+            self.git(
+                self.worktree,
+                "-c",
+                "protocol.file.allow=always",
+                "submodule",
+                "update",
+                "--init",
+                "--recursive",
+            )
+        return self.worktree / name
+
+    def create_private_module_branch(self, module):
+        """Leave the private commit reachable only through its branch."""
+        base = self.git(module, "rev-parse", "HEAD")
+        self.git(module, "switch", "-c", "private/work")
+        self.git(module, "commit", "--allow-empty", "-m", "Unpushed work")
+        commit = self.git(module, "rev-parse", "HEAD")
+        self.git(module, "switch", "--detach", base)
+        return commit
+
+    def assert_retained_ref(self, git_dir, ref, expected):
+        """Check the refusal and the private ref without a module checkout."""
+        self.assert_module_refusal(self.remove_worktree(), git_dir)
+        self.assertEqual(self.git(git_dir, "--work-tree=.", "rev-parse", ref), expected)
+
+    def stash_module_work(self, module):
+        """Return the stash ID before the module checkout can disappear."""
+        (module / "content").write_text("stashed work\n", encoding="utf-8")
+        self.git(module, "stash", "push", "-m", "Keep this")
+        return self.git(module, "rev-parse", "refs/stash")
 
 
 class GitRmWorktreeTest(GitRmWorktreeTestCase):
@@ -255,51 +325,22 @@ class GitRmWorktreeRemovalTest(GitRmWorktreeTestCase):
         self.assertEqual(self.git(self.worktree, "rev-parse", "HEAD"), commit)
         self.assertEqual(self.git(self.remote, "rev-parse", "topic"), commit)
 
-    def create_populated_submodule(self):
-        """Return a populated worktree module whose initial commit is published."""
-        source = self.root / "module-source"
-        self.git(self.root, "init", "--initial-branch=master", str(source))
-        (source / "content").write_text("original\n", encoding="utf-8")
-        self.git(source, "add", "content")
-        self.git(source, "commit", "-m", "Module initial")
-        self.git(
-            self.main,
-            "-c",
-            "protocol.file.allow=always",
-            "submodule",
-            "add",
-            str(source),
-            "module",
-        )
-        self.git(self.main, "commit", "-am", "Add module")
-        self.git(self.main, "push", "origin", "master")
-        self.create_worktree()
-        self.git(
-            self.worktree,
-            "-c",
-            "protocol.file.allow=always",
-            "submodule",
-            "update",
-            "--init",
-        )
-        return self.worktree / "module"
-
-    def create_private_module_branch(self, module):
-        """Leave the private commit reachable only through its branch."""
-        base = self.git(module, "rev-parse", "HEAD")
-        self.git(module, "switch", "-c", "private/work")
-        self.git(module, "commit", "--allow-empty", "-m", "Unpushed work")
-        commit = self.git(module, "rev-parse", "HEAD")
-        self.git(module, "switch", "--detach", base)
-        return commit
-
     def test_preserves_submodule_only_branch_commits(self):
-        """Protect a private module branch even when its checkout is clean."""
-        module = self.create_populated_submodule()
+        """Protect an embedded Git directory outside the modules tree."""
+        module = self.create_populated_submodule(embedded=True)
+        self.assertTrue((module / ".git").is_dir())
         commit = self.create_private_module_branch(module)
         result = self.remove_worktree()
         self.assert_module_refusal(result)
         self.assertEqual(self.git(module, "rev-parse", "private/work"), commit)
+
+    def test_preserves_nested_branch_after_parent_deinit(self):
+        """Look inside the deinitialized parent's own modules directory."""
+        inner = self.create_populated_submodule(nested=True) / "deps/inner"
+        git_dir = self.git(inner, "rev-parse", "--absolute-git-dir")
+        commit = self.create_private_module_branch(inner)
+        self.git(self.worktree, "submodule", "deinit", "module")
+        self.assert_retained_ref(git_dir, "private/work", commit)
 
     def test_refuses_symlinked_submodule_ref(self):
         """A readable ref symlink can resolve to a published commit."""
@@ -319,28 +360,92 @@ class GitRmWorktreeRemovalTest(GitRmWorktreeTestCase):
         module = self.create_populated_submodule()
         git_dir = Path(self.git(module, "rev-parse", "--absolute-git-dir"))
         commit = self.create_private_module_branch(module)
+        self.git(self.worktree, "submodule", "deinit", "module")
         private = git_dir / "refs/heads/private"
         private.chmod(0o111)
         self.addCleanup(private.chmod, 0o755)
         with self.assertRaises(PermissionError):
             os.listdir(private)
-        result = self.remove_worktree()
-        self.assert_module_refusal(result)
-        self.assertEqual(self.git(module, "rev-parse", "private/work^{commit}"), commit)
+        self.assert_retained_ref(git_dir, "private/work^{commit}", commit)
+        self.assertTrue(self.worktree.is_dir())
 
     def test_preserves_submodule_stash(self):
         """Protect a module stash even when its checkout is clean."""
         module = self.create_populated_submodule()
-        (module / "content").write_text("stashed work\n", encoding="utf-8")
-        self.git(module, "stash", "push", "-m", "Keep this")
-        stash = self.git(module, "rev-parse", "refs/stash")
+        stash = self.stash_module_work(module)
         result = self.remove_worktree()
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertEqual(self.git(module, "rev-parse", "refs/stash"), stash)
 
+    def test_preserves_deinitialized_submodule_stash(self):
+        """Deinit leaves the stash in the worktree's module repository."""
+        module = self.create_populated_submodule()
+        git_dir = self.git(module, "rev-parse", "--absolute-git-dir")
+        stash = self.stash_module_work(module)
+        self.git(self.worktree, "submodule", "deinit", "module")
+        self.assert_retained_ref(git_dir, "refs/stash", stash)
+
+    def test_preserves_removed_submodule_stash(self):
+        """A merged removal is safe only once the retained stash is gone."""
+        module = self.create_populated_submodule()
+        git_dir = self.git(module, "rev-parse", "--absolute-git-dir")
+        stash = self.stash_module_work(module)
+        self.git(self.worktree, "rm", "module")
+        self.git(self.worktree, "commit", "-m", "Remove module")
+        self.git(self.main, "merge", "--ff-only", "topic")
+        self.assert_retained_ref(git_dir, "refs/stash", stash)
+        self.git(git_dir, "--work-tree=.", "stash", "clear")
+        self.assert_local_removal(self.remove_worktree())
+
+    def test_refuses_symlinks_in_retained_modules(self):
+        """Check the modules path itself as well as repository entries."""
+        module = self.create_populated_submodule()
+        git_dir = Path(self.git(module, "rev-parse", "--absolute-git-dir"))
+        self.git(self.worktree, "submodule", "deinit", "module")
+        target = self.root / "target"
+        for entry, kind in (
+            (git_dir.parent, "entry"),
+            (git_dir, "entry"),
+            (git_dir / "HEAD", "file"),
+            (git_dir / "config", "file"),
+        ):
+            with self.subTest(entry=entry):
+                entry.rename(target)
+                entry.symlink_to(target)
+                result = self.remove_worktree()
+                link = entry.readlink()
+                entry.unlink()
+                target.rename(entry)
+                self.assert_inspection_refusal(result, entry, kind)
+                self.assertEqual(link, target)
+
+    @unittest.skipIf(os.geteuid() == 0, "root can list and search any directory")
+    def test_refuses_unreadable_retained_modules_directory(self):
+        """A directory the walk cannot list or search may hide repositories."""
+        module = self.create_populated_submodule("deps/inner")
+        directory = Path(self.git(module, "rev-parse", "--absolute-git-dir")).parent
+        self.git(self.worktree, "submodule", "deinit", "deps/inner")
+        self.addCleanup(directory.chmod, 0o755)
+        for mode in (0o111, 0o600):
+            with self.subTest(mode=oct(mode)):
+                directory.chmod(mode)
+                result = self.remove_worktree()
+                directory.chmod(0o755)
+                self.assert_inspection_refusal(result, directory)
+                self.assertTrue(self.worktree.is_dir())
+
+    def test_refuses_stray_file_in_retained_modules(self):
+        """Report a non-directory entry instead of skipping it."""
+        module = self.create_populated_submodule()
+        stray = Path(self.git(module, "rev-parse", "--absolute-git-dir")).parent / "x"
+        stray.write_text("stray\n", encoding="utf-8")
+        result = self.remove_worktree()
+        self.assert_inspection_refusal(result, stray)
+        self.assertEqual(stray.read_text(encoding="utf-8"), "stray\n")
+
     def test_removes_populated_submodule_with_only_published_work(self):
-        """Allow completed worktrees containing populated submodules."""
-        self.create_populated_submodule()
+        """Allow published modules with paths that resemble Git metadata."""
+        self.create_populated_submodule("HEAD/config")
         result = self.remove_worktree()
         self.assert_local_removal(result)
 

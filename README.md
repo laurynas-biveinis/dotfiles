@@ -122,7 +122,10 @@ tramp treesit which-key
   locally and, when configured, on its external remote. Default removal requires
   a linked worktree root on a branch merged into local `master`. Uncommitted
   changes, locks, and populated submodules with private commits or stashes block
-  removal. Ignored files are still removed.
+  removal, as do such commits or stashes in repositories that the worktree's
+  modules directory keeps after a submodule is deinitialized or removed, nested
+  ones included. Unreadable, symlinked, or stray non-directory entries there
+  also block removal. Ignored files are still removed.
   A prefix argument passes `--force`, bypassing every script safety check and
   skipping pull/fetch. This can discard local and remote work. Forced detached
   removal skips branch deletion. Git operation failures are still reported;

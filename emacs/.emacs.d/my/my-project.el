@@ -120,8 +120,9 @@ buffers."
 Ask for confirmation first.  gitrmworktree also deletes the worktree's
 branch locally and, when configured, on its external remote.  By default,
 it requires a clean linked worktree with local and selected remote branches
-merged into master.  It honors locks and protects private populated-submodule
-commits and stashes.
+merged into master.  It honors locks and protects private commits and
+stashes in populated submodules and in repositories the worktree's modules
+directory keeps after a submodule is deinitialized or removed.
 The prefix argument FORCE passes --force, bypassing every script safety
 check and skipping pull/fetch.  This can discard local and remote work.
 Forced detached removal skips branch deletion.  Git operation failures
