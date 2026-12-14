@@ -28,11 +28,12 @@ its claim alone. A verification drop as unconfirmed or as recording no defect,
 and an analysis rejection, meet both, so one materially different claim about
 that defect and location earns its own verification. A finding still in the
 review fails the first test: a refinement of its claim belongs in that finding's
-own analysis. A location neither image contains — which you can check directly,
-rather than reading it off a drop reason — fails the second: nothing there is
-reviewable, so every claim at that location stays suppressed. Neither carve-out
-reaches a genuinely distinct defect at an occupied location, which the rule
-above never suppressed.
+own analysis, or nowhere when the review sets the finding aside without one. A
+location neither image contains — which you can check directly, rather than
+reading it off a drop reason — fails the second: nothing there is reviewable, so
+every claim at that location stays suppressed. Neither carve-out reaches a
+genuinely distinct defect at an occupied location, which the rule above never
+suppressed.
 
 Read settlement as of the moment you run and do not reopen it: at Phase 2's gate
 a kept finding has not reached analysis yet, so it counts as still in the

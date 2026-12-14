@@ -94,6 +94,15 @@ def with_id(record, finding):
     return {**record, "id": finding}
 
 
+def verdict(finding, severity, provenance):
+    """Return a keep verdict under another ID, severity and provenance."""
+    return {
+        **with_id(VERDICT, finding),
+        "final_severity": severity,
+        "final_provenance": provenance,
+    }
+
+
 def limit_file_size():
     """Force the child process to fail after writing one byte to a file."""
     resource.setrlimit(resource.RLIMIT_FSIZE, (1, 1))
@@ -122,6 +131,15 @@ class RepliesTestCase(unittest.TestCase):
     def records(self, suffix):
         """Return a JSON Lines review file's records."""
         return read_records(self.path(suffix))
+
+    def give_known_findings(self, *known):
+        """Write a known-findings snapshot holding one entry per known side."""
+        self.put("known.md", "".join(f"- {side}\n  It writes.\n" for side in known))
+
+    def match_known(self, side):
+        """Write the known side for R1-001 and try to match it."""
+        self.put("known-side-R1-001.txt", side)
+        return self.run_script("match-known", self.prefix, "R1-001")
 
     def verdict_copy(self, finding):
         """Return the verdict copy written for a finding's analyst."""

@@ -13,6 +13,7 @@ from inspect_changes_replies_test_utils import (
     VERDICT,
     RepliesTestCase,
     limit_file_size,
+    verdict,
     with_id,
 )
 
@@ -22,15 +23,6 @@ RENDERED = (
     "- Observation: `range(n - 1)` never visits index `n - 1`.\n"
     "- Suggested action: Use `range(n)`.\n\n#### Analysis: R1-001\n\n" + BODY + "\n"
 )
-
-
-def verdict(finding, severity, provenance):
-    """Return a keep verdict under another ID, severity and provenance."""
-    return {
-        **with_id(VERDICT, finding),
-        "final_severity": severity,
-        "final_provenance": provenance,
-    }
 
 
 class AssembleCase(RepliesTestCase):
@@ -466,10 +458,6 @@ class AssembleTest(AssembleCase):
 class KnownMatchesTest(AssembleCase):
     """`assemble` reports the known findings a review given a snapshot matched."""
 
-    def give_known_findings(self, *known):
-        """Write a known-findings snapshot holding one entry per known side."""
-        self.put("known.md", "".join(f"- {side} — It writes.\n" for side in known))
-
     def test_snapshot_must_be_a_regular_file(self):
         """A readable device cannot stand in for the snapshot."""
         snapshot = self.path("known.md")
@@ -499,25 +487,152 @@ class KnownMatchesTest(AssembleCase):
     def test_known_matches_get_a_section_and_a_count(self):
         """Each known entry matched is listed once and counted once."""
         known = "Rename get_config (`src/b.py:3`)"
-        first = "- Helper hides a write (`src/b.py:3`) — matches known: " + known
-        again = "- Cache write in getter (`src/b.py:9`) — matches known: " + known
+        first = "Helper hides a write (`src/b.py:3`)"
+        again = "Cache write in getter (`src/b.py:9`)"
         self.give_known_findings(known)
-        self.put("known-matches.md", first + "\n" + again + "\n")
+        self.put("known-matches.md", f"- {known}\n  {first}\n- {known}\n  {again}\n")
         report = self.assemble()
         self.assertIn(
-            "## Known findings matched\n\n" + first + "\n\n## Summary\n", report
-        )
-        self.assertTrue(
-            report.endswith("analysis corrections: none; known findings matched: 1.\n"),
+            f"## Known findings matched\n\n- **Draft** — {known}\n"
+            "  - Helper hides a write (`src/b.py:3`)\n\n## Summary\n",
             report,
         )
+        self.assertTrue(
+            report.endswith(
+                "analysis corrections: none; set aside as known: none; "
+                "known findings matched: 1.\n"
+            ),
+            report,
+        )
+
+    def test_verified_off_path_match_supersedes_a_draft_match(self):
+        """A draft settled off-path needs no analyst or second listing."""
+        known = "Short loop — matches known: regression (`src/a.py:6`)"
+        self.put("known.md", f"- {known}\n  The last element is skipped.\n")
+        self.put("known-matches.md", f"- {known}\n  Loop (`src/a.py:8`)\n")
+        draft = {**FINDING, "provenance": "pre-existing-on-path", "title": "Short loop"}
+        self.put_records("draft-1.jsonl", [draft])
+        kept = verdict("R1-001", "IMPORTANT", "pre-existing-off-path")
+        kept["final_location"] = "`src/a  b.py:10`"
+        self.put_records("verdicts-1.jsonl", [kept])
+
+        result = self.match_known(known)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout, "R1-001: matched known finding\n")
+        self.assertEqual(self.records("verdicts-1.jsonl"), [kept])
+        pending = self.run_script("pending-analysis", self.prefix)
+        self.assertEqual(pending.returncode, 0, pending.stdout + pending.stderr)
+        self.assertEqual(pending.stdout, "none\n")
+        report = self.assemble()
+        self.assertIn("## Important Findings\n\nNone.\n", report)
+        self.assertIn(
+            "## Known findings matched\n\n"
+            f"- **Verified off-path** — {known}\n"
+            "  - Loop skips the last element (`src/a  b.py:10`)\n\n## Summary\n",
+            report,
+        )
+        self.assertIn(
+            "drafted 1; kept 1; dropped 0; rejected on analysis: none; "
+            "analyzed 0; analyses skipped: none; ",
+            report,
+        )
+        self.assertIn("pre-existing-off-path 0; ", report)
+        self.assertTrue(
+            report.endswith(
+                "; set aside as known: R1-001; known findings matched: 1.\n"
+            ),
+            report,
+        )
+
+    def test_every_keep_set_aside_as_known_is_named(self):
+        """A further match to a listed entry still shows its ID in the counts."""
+        known = "Short loop (`src/a.py:6`)"
+        self.give_known_findings(known)
+        kept = [
+            verdict(finding, "IMPORTANT", "pre-existing-off-path")
+            for finding in ("R1-001", "R1-002")
+        ]
+        self.put_records("verdicts-1.jsonl", kept)
+        self.put_records(
+            "analyses.jsonl",
+            [{"kind": "known", "id": v["id"], "side": known} for v in kept],
+        )
+        report = self.assemble()
+        self.assertIn(
+            f"## Known findings matched\n\n- **Verified off-path** — {known}\n"
+            "  - Loop skips the last element (`src/a.py:10`)\n\n## Summary\n",
+            report,
+        )
+        self.assertTrue(
+            report.endswith(
+                "; set aside as known: R1-001, R1-002; known findings matched: 1.\n"
+            ),
+            report,
+        )
+
+    def test_draft_match_survives_a_verified_match_with_the_same_suffix(self):
+        """A delimiter in either title must not merge two known entries."""
+        short = "Regression (`a\u2028b.py:7`)"
+        long = f"Windows (a.py:6) — matches known: {short}"
+        self.put("known.md", f"- {short}\n  First claim.\n- {long}\n  Second claim.\n")
+        kept = verdict("R1-001", "IMPORTANT", "pre-existing-off-path")
+        self.put_records("verdicts-1.jsonl", [kept])
+        result = self.match_known(long)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+        candidate = "Log — verified off-path — matches known: Windows (a.py:6)"
+        self.put("known-matches.md", f"- {short}\n  {candidate}\n")
+        report = self.assemble()
+        self.assertIn(f"- **Verified off-path** — {long}\n", report)
+        self.assertIn(f"- **Draft** — {short}\n  - {candidate}\n", report)
+        self.assertTrue(report.endswith("; known findings matched: 2.\n"), report)
+
+    def test_draft_match_without_a_candidate_keeps_its_known_side(self):
+        """A known side holding the marker is not split onto a verified side."""
+        short = "Regression (`b.py:7`)"
+        long = f"Windows (a.py:6) — matches known: {short}"
+        self.put("known.md", f"- {short}\n  First claim.\n- {long}\n  Second claim.\n")
+        kept = verdict("R1-001", "IMPORTANT", "pre-existing-off-path")
+        self.put_records("verdicts-1.jsonl", [kept])
+        record = {"kind": "known", "id": "R1-001", "side": short}
+        self.put_records("analyses.jsonl", [record])
+        self.put("known-matches.md", f"- {long}\n")
+        report = self.assemble()
+        self.assertIn(
+            f"- **Verified off-path** — {short}\n"
+            "  - Loop skips the last element (`src/a.py:10`)\n"
+            f"- **Draft** — {long}\n\n## Summary\n",
+            report,
+        )
+        self.assertTrue(report.endswith("; known findings matched: 2.\n"), report)
+
+    def test_misformatted_draft_match_lists_its_known_side(self):
+        """A candidate line missing its indent cannot withhold the report."""
+        known = "Rename (`b.py`)"
+        self.put("known.md", f"- {known}\n  It writes.\n")
+        candidate = "Helper hides a write (`src/b.py:3`)"
+        for draft in (
+            f"- {known}\n{candidate}\n",
+            f"- {known}\n\t{candidate}\n",
+            f"- {known}\n\n  {candidate}\n",
+        ):
+            with self.subTest(draft=draft):
+                self.put("known-matches.md", draft)
+                report = self.assemble()
+                self.assertIn(
+                    f"## Known findings matched\n\n- **Draft** — {known}\n\n## Summary\n",
+                    report,
+                )
+                self.assertTrue(
+                    report.endswith("; known findings matched: 1.\n"), report
+                )
 
     def test_known_entries_sharing_a_title_or_location_are_distinct(self):
         """A known entry is its title and location together, not either alone."""
         lines = (
-            "- Helper hides a write (`src/b.py:3`) — matches known: Rename (`b.py`)",
-            "- Getter writes a file (`src/b.py:3`) — matches known: Rename (`c.py`)",
-            "- Getter skips a lock (`src/b.py:3`) — matches known: Inline (`b.py`)",
+            "- Rename (`b.py`)\n  Helper hides a write (`src/b.py:3`)",
+            "- Rename (`c.py`)\n  Getter writes a file (`src/b.py:3`)",
+            "- Inline (`b.py`)\n  Getter skips a lock (`src/b.py:3`)",
         )
         self.give_known_findings(
             "Rename (`b.py`)", "Rename (`c.py`)", "Inline (`b.py`)"
@@ -525,9 +640,40 @@ class KnownMatchesTest(AssembleCase):
         self.put("known-matches.md", "".join(line + "\n" for line in lines))
         report = self.assemble()
         self.assertIn(
-            "## Known findings matched\n\n" + "\n".join(lines) + "\n\n", report
+            "## Known findings matched\n\n"
+            "- **Draft** — Rename (`b.py`)\n  - Helper hides a write (`src/b.py:3`)\n"
+            "- **Draft** — Rename (`c.py`)\n  - Getter writes a file (`src/b.py:3`)\n"
+            "- **Draft** — Inline (`b.py`)\n  - Getter skips a lock (`src/b.py:3`)\n\n",
+            report,
         )
         self.assertTrue(report.endswith("; known findings matched: 3.\n"), report)
+
+    def test_matches_are_listed_without_the_snapshot(self):
+        """A lost snapshot cannot drop a verified or draft match from the report."""
+        known = "Short loop (`src/a.py:6`)"
+        candidate = "Loop skips the last element (`src/a.py:10`)"
+        kept = verdict("R1-001", "IMPORTANT", "pre-existing-off-path")
+        self.put_records("verdicts-1.jsonl", [kept])
+        record = {"kind": "known", "id": "R1-001", "side": known}
+        draft = f"- {known}\n  {candidate}\n"
+        setups = {
+            "Verified off-path": lambda: self.put_records("analyses.jsonl", [record]),
+            "Draft": lambda: self.put("known-matches.md", draft),
+        }
+        for status, setup in setups.items():
+            with self.subTest(status=status):
+                for suffix in ("analyses.jsonl", "known-matches.md"):
+                    self.path(suffix).unlink(missing_ok=True)
+                setup()
+                report = self.assemble(status="incomplete")
+                self.assertIn(
+                    f"## Known findings matched\n\n- **{status}** — {known}\n"
+                    f"  - {candidate}\n\n## Summary\n",
+                    report,
+                )
+                self.assertTrue(
+                    report.endswith("; known findings matched: 1.\n"), report
+                )
 
     def test_known_matches_section_says_none_without_matches(self):
         """A review given known findings says so even when none matched."""

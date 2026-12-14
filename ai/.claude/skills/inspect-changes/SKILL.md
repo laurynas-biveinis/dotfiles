@@ -32,7 +32,7 @@ project. You must not modify any file inside the project tree.
 
 The draft/verify/analyze subagents never execute code; when one needs runtime
 evidence it emits an **experiment request**. The top-level (you) is the sole
-executor: you run each request in a scratch location (`/tmp`, `mktemp -d`),
+executor. Run selected requests in a scratch location (`/tmp`, `mktemp -d`),
 bounded by the isolation rules in **Experiment requests** below — which are the
 mandatory safety control.
 
@@ -445,8 +445,8 @@ evidence, it adds an `experiment_requests` list to its JSON reply — one entry
 per experiment, each giving a goal, a freeform procedure (commands that may
 branch on observed output), and what confirms or refutes the finding (or the
 feasibility of a proposed remedy). The top-level prints them with
-`requests <reply>`, reads each one as freeform and runs it; it does not parse a
-rigid schema, so the request format is defined only where requests are produced
+`requests <reply>` and runs the requests selected in Phases 1–3. The
+freeform request format is defined only where requests are produced
 (the `inspect-changes-step`, `inspect-changes-verify`, and
 `inspect-changes-analyze` skills).
 
@@ -466,7 +466,7 @@ as a safety net on **every** concrete command before running it:
   is fine; never `./check.sh`/tests/builds. Network only to read online docs.
 - Bounded and interpretable against Confirms/Refutes.
 
-**Run routine** (invoked whenever any tier returns requests):
+**Run routine** (for requests selected by the current phase):
 
 1. For each request, execute its Procedure adaptively — run a step, observe the
    output, follow the request's branch logic to choose the next step. Before
@@ -500,8 +500,8 @@ The review is produced in four phases. The top-level skill is the
 the reply files below. The review records the script keeps are JSON Lines, one
 record per line: the draft files `/tmp/inspect-changes-<topic>-draft-<N>.jsonl`
 (findings), the verdicts files `…-verdicts-<round>.jsonl`, the analyses file
-`…-analyses.jsonl` (records of kind `analysis`, `rejected`, `corrected` or
-`skipped`) and the proposal batches `…-batch-<n>.jsonl`. Files are append-only
+`…-analyses.jsonl` (`known`, `analysis`, `rejected`, `corrected` or `skipped`)
+and the proposal batches `…-batch-<n>.jsonl`. Files are append-only
 with the following exceptions. The state file's `claim` placeholder is replaced
 once, by the review basis; later writes append. A caller-reconciled resume
 rewrites `/tmp/inspect-changes-<topic>-limitations.md` per
@@ -513,6 +513,8 @@ its final check, or resume). `/tmp/inspect-changes-<topic>-verdict-<ID>.json`,
 the analyst's copy of a kept verdict, is written whole by `verify-record` before
 that verdict is recorded, so a retry after an interrupted call replaces it; once
 the verdict is in its round's verdicts file, nothing writes the copy again.
+`/tmp/inspect-changes-<topic>-known-side-<ID>.txt` can be rewritten until that
+finding's `known` record is in the analyses file, and never afterwards.
 
 **Reply files.** Each dispatch names a fresh reply path,
 `/tmp/inspect-changes-<topic>-reply-<step>-<key>-<k>.json`: `<step>` is `draft`,
@@ -535,11 +537,13 @@ read as one line each; any other value counts as absent.
 reply against this skill's rules, copy accepted records into the review files,
 and print one status line, so a reply's content never passes through your
 context to be recorded. Read reply content only where a step below says so:
-draft findings and proposals for dedup, and experiment requests to run them.
+draft findings, proposals and kept verdicts for dedup, and experiment requests
+to run them.
 `invalid: <reason>` marks an unusable reply. `refused: <reason>` means the call
 would break append-only or analyze-once, record a second verdict for a finding,
 record a verdict for a finding no draft holds, record an analysis or skip for a
-finding with no kept verdict, append to a draft whose round already has a
+finding with no kept verdict, match a known finding without an off-path keep
+or a matching snapshot entry, append to a draft whose round already has a
 verdict, write outside `/tmp/inspect-changes-*`, use a prefix whose parent
 directory is missing, is a file or cannot be reached, listed or written, name a
 malformed finding ID, select an entry twice, one already written or one the
@@ -562,6 +566,8 @@ produces an unwritable refusal. For `refused: <path> is unreadable: <reason>` or
 `refused: <path> is unwritable: <reason>`, preserve the file and any links to
 it, and stop with `Report: none` and the refusal line verbatim in `Reason`.
 Use `Status: not-run` during `claim` and `Status: aborted` after it.
+If `match-known` refuses because its known-side file is missing, write that
+file per **Verified match** and run the command again.
 If a later command refuses its prefix, as outside
 `/tmp/inspect-changes-*` or for its parent directory, re-run it with the prefix
 printed by `claim`. For any other refused `claim`, derive a one-component
@@ -638,12 +644,19 @@ declared input to every draft, verify, and analyze dispatch, including retries,
 re-drafts, experiment deferrals, and alongside-analysis re-spawns.
 
 **Known findings.** A caller may supply `Known findings: <path>`, a file of
-findings it already tracks, one per line as `- <title> (<location>) — <claim>`.
-An entry's _known side_ is its `<title> (<location>)`, spelled as the line gives
-it. Once the state file is written, copy that file verbatim to
+findings it already tracks. Each entry takes two lines so punctuation in
+the title or claim cannot obscure the boundary.
+
+```text
+- <title> (<location>)
+  <claim>
+```
+
+An entry's _known side_ is its verbatim first line, without the list marker.
+Once the state file is written, copy that file verbatim to
 `/tmp/inspect-changes-<topic>-known.md` and read only the snapshot afterwards.
-It serves **Unified dedup** alone: never pass it, or anything drawn from it, to
-a sub-step.
+Use it only for **Unified dedup** and the **Verified match** below. Never pass
+it, or anything drawn from it, to a sub-step.
 
 **No orchestration steering.** The prompt above is fixed, and its only variable
 content is the named child skill, its skills directory, and that skill's
@@ -683,13 +696,11 @@ converge — a fresh draft-step re-run yields no new finding once verify⇄analy
 has converged — and is hard-bounded in any case by the 50-iteration cap (see
 Phase 2).
 
-Verification decides the fate of every drafted finding (`keep`/`drop`); analysis
-holds two powers on top of that. It may **reject** a finding verification kept,
-when deeper study proves it a false positive, which removes it from the final
-review — an **asymmetric** power: analysis can only reject, never resurrect a
-dropped finding. It may also **correct** a surviving finding's severity,
-confidence, or provenance, which never removes it. So a finding reaches the
-final review only if verification kept it **and** analysis did not reject it.
+Verification decides `keep` or `drop` for every drafted finding. Set aside
+verified matches to known findings before analysis. Analysis may **reject** a
+remaining finding if deeper study proves it a false positive. It cannot
+resurrect a dropped finding. It may also **correct** a surviving finding's
+severity, confidence, or provenance, which never removes it.
 
 **Raw-findings corpus.** Read and apply the
 [shared prior-draft guidance](references/prior-drafts.md) throughout the
@@ -708,10 +719,16 @@ gated identically.
 
 With a known-findings snapshot, the gate also drops a candidate drafted
 `pre-existing-off-path` that identifies the same defect at the same location as
-a known entry, and appends one line for it to
-`/tmp/inspect-changes-<topic>-known-matches.md`:
-`- <candidate title> (<location>) — matches known: <known side>`, copying the
-known side verbatim. A known entry's location
+a known entry. Append a two-line entry to
+`/tmp/inspect-changes-<topic>-known-matches.md`, copying the known side
+verbatim and indenting the candidate by two spaces.
+
+```text
+- <known side>
+  <candidate title> (<location>)
+```
+
+A known entry's location
 may come from an earlier image (another stack entry, or this one before a fix),
 so judge it by the code it names, following moves and rewrites, rather than by
 line number. A candidate
@@ -722,9 +739,26 @@ saved verification and analysis: a known finding that the change did put on its
 path, but that its drafter tagged off-path, is suppressed instead of reassessed.
 Only a later pass that tags it otherwise recovers it, and none may run: a pass
 whose candidates are all known matches ends the review, which then hands its
-caller no new finding. A known match is not a surviving finding,
-so it anchors nothing: run this test before the within-batch step, which then
-compares only the candidates this test passed.
+caller no new finding. A draft matched here never enters the corpus.
+Run this test before the within-batch step, which compares only survivors.
+
+**Verified match.** With a snapshot, reapply the same defect and location test
+to **every** `keep` with `final_provenance` `pre-existing-off-path`, whatever
+the draft tag. Read the verdict's `final_observation` and `final_location`,
+following moves and rewrites as above. Leave introduced and on-path keeps for
+analysis even when the caller tracks the defect.
+
+For a match, Write the verbatim known side to `<prefix>-known-side-<ID>.txt`
+and run `match-known <prefix> <ID>`, so no shell quoting touches the side. It
+records the match in the analyses file. The draft stays in the corpus and the
+verdict stays a keep, so the finding still anchors dedup. The match needs no
+analyst and stays out of the severity tiers, which makes the verifier's
+off-path tag final: a later on-path claim at that defect and location is
+suppressed, a residual risk like the draft-time one above. **Known findings
+matched** lists each known entry once, so a further match to a listed entry
+shows only in the Counts line. If the script refuses the known side, recopy it
+from the snapshot and run `match-known` once more; a keep still unmatched goes
+to analysis.
 
 `<slug>` is a 1–3-word kebab-case slug derived from the diff (module name,
 feature, or commit subject). Run `claim /tmp/inspect-changes-<slug>`: it picks
@@ -843,6 +877,8 @@ analysis rejected, read that finding's verdict and compare against the
 claim as settled per the shared prior-draft guidance. Then process the valid
 replies:
 
+1. Apply **Verified match** to each recorded keep, including on retries and
+   experiment re-spawns. Process proposals even from a matched reply.
 1. Run `proposals <prefix> <round+1> <reply>...` over the valid replies that
    report proposals; it appends them to
    `/tmp/inspect-changes-<topic>-batch-<round+1>.jsonl`, numbering on from its
@@ -920,9 +956,12 @@ only schema conformance.
 
 #### Experiment deferrals
 
-Run the experiment requests `verify-record` counts (read them with
-`requests <reply>`) via the **Experiment requests** run
-routine, appending results to the experiments file. Then:
+Apply **Verified match** before running requests attached to a verdict.
+Skip them for a recorded match because no analyst will use the results.
+Still process that reply's proposals. For all other replies, including
+deferrals, read the requests `verify-record` counts with `requests <reply>`
+and use the **Experiment requests** run routine. Append results to the
+experiments file. Then:
 
 - **Requests with no verdict (a deferral):** the verifier needs the results to
   decide — re-spawn it; the rebuilt prompt's "Any experiment results for this
@@ -968,21 +1007,16 @@ are named in the caller message; the abort is still a single event.
 ### Phase 3 — Analysis of kept findings
 
 **Reading persisted analyses.** `/tmp/inspect-changes-<topic>-analyses.jsonl`
-holds one record per line, of kind `analysis` (with its `body`, and
-`"provisional": true` when it is a provisional-body fallback), `rejected` (with
-its `reason`), `corrected` (with the corrected fields and `rationale`), or
-`skipped`. The reply script's `pending-analysis`, `analysis-record`, and
-`assemble` read it.
+holds one record per line, of kind `known` (with the matched known side),
+`analysis` (with its `body`, and `"provisional": true` for a fallback),
+`rejected` (with its `reason`), `corrected` (with the corrected fields and
+`rationale`), or `skipped`.
 
-After all verification rounds have converged, collect every finding
-with `outcome` `keep` across all `verdicts-<round>.jsonl` files **that has
-not already been analyzed in a prior Phase 3 pass**. The set of
-analyzed finding IDs is derived from disk, not held in memory: an ID
-counts as analyzed once it has an `analysis`, `skipped`, or `rejected` record
-in `/tmp/inspect-changes-<topic>-analyses.jsonl` (see below);
-`pending-analysis <prefix>` lists the rest with their verdict files. A finding
-is analyzed exactly once even though Phase 3 may run several times. Spawn
-one `inspect-changes-analyze` subagent **per not-yet-analyzed kept finding**, in
+After verification converges, run `pending-analysis <prefix>`. It lists keeps
+across all rounds with their verdict files, excluding IDs with a `known`,
+`analysis`, `skipped`, or `rejected` record. On resume, finish **Verified
+match** for pending keeps before dispatch and refresh the list.
+Spawn one `inspect-changes-analyze` subagent **per pending finding**, in
 parallel — one message, multiple Agent calls (per the dispatch convention
 above). That skill holds the per-finding analysis contract; each subagent's
 inputs are the finding's ID and its verdict file,
@@ -1178,7 +1212,8 @@ whole reply over it would trade a rendered field for an analysis or a proven
 false positive. The analyze skill's own prohibitions stay as authoring guidance.
 
 The append-only file `/tmp/inspect-changes-<topic>-analyses.jsonl` is written
-solely by the top-level, through `analysis-record` and `analysis-skip`.
+solely by the top-level, through `match-known`, `analysis-record` and
+`analysis-skip`.
 Phase 4 reads the bodies and records back from this file rather than from
 memory, so a body produced in an early pass survives intact across any
 number of later verify⇄analyze rounds. Invalid replies enter a retry set;
@@ -1344,13 +1379,12 @@ After the second check, run `assemble <prefix> --status <status>`, with
 `/tmp/inspect-changes-<topic>.md`. Add `--merge combined` for a combined merge
 scope (`git show <merge>`) or `--merge single-parent` for a single-parent one
 (`git diff <merge>^<n> <merge>`, whether first-parent or back-merge).
-It reads the scope, baseline and limitations files, the known-matches file
-when a known-findings snapshot exists, every
+It reads the scope, baseline and limitations files, the known-matches file if
+present, every
 `draft-<round>.jsonl` and `verdicts-<round>.jsonl` file, and the records in
 `/tmp/inspect-changes-<topic>-analyses.jsonl` (see **Reading persisted
-analyses** above), and computes the **rejected-ID set**: every ID with
-a `rejected` record in the analyses file. From the kept verdicts and the analysis
-bodies it renders every kept finding **except those in the rejected-ID set**,
+analyses** above). It renders every kept finding **except those with a
+`known` or `rejected` record** in the severity tiers,
 appending to your prose the limitations file's entries and the Summary counts
 the files settle. The report has this structure:
 
@@ -1405,8 +1439,14 @@ recommendation, caveats; whatever the subagent produced>
 
 ## Known findings matched
 
-<only with a known-findings snapshot: the first known-matches line for each
-known entry, or "None.">
+<only with a known-findings snapshot or a match to list: one item per matched
+entry, preferring the first verified match over the first draft match, or
+"None.">
+
+- **Verified off-path** — <known side>
+  - <verified title> (<location>)
+- **Draft** — <known side>
+  - <candidate title> (<location>)
 
 ## Summary
 
@@ -1424,16 +1464,18 @@ Completion limitations:
 <appended by `assemble` only when the limitations file has an entry: that
 file's entries verbatim>
 
-Counts: <appended by `assemble`: total drafted; total kept; total dropped;
+Counts: <appended by `assemble`: total drafted; total kept by verification
+(including verified matches); total dropped;
 findings rejected on analysis;
 total analyzed; analyses skipped, after retry exhaustion or a pure-deferral cap
 stop; analyses recorded from a provisional body; the count of findings listed
-in this review per final provenance value,
+in the severity tiers per final provenance value,
 relative to the reviewed scope's pre-image (introduced / pre-existing-on-path /
 pre-existing-off-path);
 findings whose severity, confidence, or provenance analysis corrected — one
 entry per correction as `<ID>: <field> <verdict value> → <corrected value>`;
-with a snapshot, known findings matched>
+when the report has a **Known findings matched** section, the findings set
+aside as verified matches and the count of known findings matched>
 ```
 
 `assemble` applies these rules:
@@ -1453,8 +1495,7 @@ with a snapshot, known findings matched>
   it stays in the analyses file and is not rendered, so an analyst that wants
   its reasoning in the review states it in the analysis body, which is. A
   correction never removes a finding: one that drops confidence below 50 still
-  appears, since only a verifier `drop` or an analysis rejection removes
-  anything.
+  appears.
 - **Inline analysis.** For each kept finding, render its `analysis` record's
   body verbatim under an `#### Analysis: <ID>` heading immediately after the
   `Suggested action:` bullet, closing any fenced block the body leaves open so
@@ -1463,8 +1504,8 @@ with a snapshot, known findings matched>
   `inspect-changes-analyze` skill); nothing enforces that, so a body that uses
   headings anyway is rendered as written, and only the report's outline suffers.
   If a kept finding has no
-  analysis body in the file (only a `skipped` or `rejected` record, or nothing),
-  omit the analysis for that finding.
+  analysis body in the file (only a `skipped`, `rejected` or `known` record, or
+  nothing), omit the analysis for that finding.
 - Group by final severity (Critical → Important → Suggestion).
   Within a severity tier, sort findings whose final provenance is
   `pre-existing-off-path` after all others — they are the only tier members the
@@ -1474,9 +1515,12 @@ with a snapshot, known findings matched>
 - Findings whose `outcome` is `drop` do **not** appear in the final file;
   they remain in their round's verdicts file (`verdicts-<round>.jsonl`) with a
   reason.
-- Findings in the rejected-ID set (rejected on analysis) do **not** appear
+- Findings rejected on analysis do **not** appear
   either; their `rejected` record and reason remain in the analyses file. A
   finding rejected on analysis is excluded even though its verdict is `keep`.
+- Findings with a `known` record (verified matches) do **not** appear in the
+  severity tiers either, even though their verdict is `keep`; **Known findings
+  matched** lists only the first verified match per known entry.
 
 Do **not** modify the reviewed code. Return the **Result contract** envelope
 with the final file path and summary. Leave all intermediate files in place

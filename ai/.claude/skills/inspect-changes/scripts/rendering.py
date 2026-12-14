@@ -179,6 +179,37 @@ def close_fence(text):
     return text if fence is None else text.rstrip("\n") + "\n" + fence + "\n"
 
 
+def known_entries(text):
+    """Yield each entry's first line and its indented detail, if any."""
+    lines = LINE_END.split(text)
+    for line, detail in zip(lines, lines[1:] + [""]):
+        if line.startswith("- "):
+            yield line[2:], detail[2:] if detail.startswith("  ") else ""
+
+
+def known_sides(snapshot):
+    """Return the known side of every snapshot entry."""
+    return {side for side, _ in known_entries(snapshot)}
+
+
+def render_known_matches(drafts, records, verdicts):
+    """List each known entry once, preferring verified evidence over a draft."""
+    by_id = {v["id"]: v for v in verdicts}
+    first = {}
+    for record in records:
+        if record["kind"] == "known":
+            verdict = by_id[record["id"]]
+            side = record["side"]
+            candidate = f"{verdict['final_title']} ({verdict['final_location']})"
+            first.setdefault(side, ("Verified off-path", LINE_END.sub(" ", candidate)))
+    for side, candidate in known_entries(drafts):
+        first.setdefault(side, ("Draft", candidate))
+    return [
+        f"- **{status}** — {side}" + (f"\n  - {candidate}" if candidate else "")
+        for side, (status, candidate) in first.items()
+    ]
+
+
 def render_finding(record, body):
     """Render one kept finding with its analysis body, if any."""
     finding = record["id"]

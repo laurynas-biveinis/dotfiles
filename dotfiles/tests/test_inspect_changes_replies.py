@@ -19,6 +19,7 @@ from inspect_changes_replies_test_utils import (
     VERDICT,
     RepliesTestCase,
     read_records,
+    verdict,
     with_id,
     without,
 )
@@ -32,13 +33,14 @@ class ConfinementTest(RepliesTestCase):
     def assert_prefix_refused(self, prefix, reason):
         """Every command taking a prefix must refuse it before using review files."""
         draft = self.reply("draft.json", {"findings": [FINDING]})
-        verdict = self.reply("verdict.json", {"verdict": VERDICT})
+        verdict_reply = self.reply("verdict.json", {"verdict": VERDICT})
         analysis = self.reply("analysis.json", {"analysis": ANALYSIS})
         proposal = self.reply("proposal.json", {"proposed_findings": [PROPOSAL]})
         commands = (
             ("claim",),
             ("draft-write", "1", "--reply", draft, "R1-001"),
-            ("verify-record", "R1-001", verdict),
+            ("verify-record", "R1-001", verdict_reply),
+            ("match-known", "R1-001"),
             ("analysis-record", "R1-001", analysis),
             ("analysis-skip", "R1-001"),
             ("pending-analysis",),
@@ -811,6 +813,83 @@ class EmptyListsTest(AnalysisRecordCase):
             self.run_script("requests", malformed).stdout,
             "invalid: experiment_requests is not a list\n",
         )
+
+
+class MatchKnownTest(RepliesTestCase):
+    """`match-known` settles a kept off-path finding as a known match."""
+
+    def test_match_requires_an_off_path_keep_and_a_known_entry(self):
+        """A mistaken selection must leave the finding pending for analysis."""
+        known = "Short loop — off by one (`src/a.py:6`)"
+        self.put("known.md", f"- {known}\n  The last element is skipped.\n")
+        cases = (
+            ("pre-existing-on-path", known, "R1-001 is not off-path"),
+            ("introduced", known, "R1-001 is not off-path"),
+            ("pre-existing-off-path", "Short loop (`b.py`)", "not in known findings"),
+            ("pre-existing-off-path", "Short loop", "not in known findings"),
+        )
+        for provenance, side, reason in cases:
+            with self.subTest(provenance=provenance, side=side):
+                kept = verdict("R1-001", "IMPORTANT", provenance)
+                self.put_records("verdicts-1.jsonl", [kept])
+                result = self.match_known(side)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertEqual(result.stdout, f"refused: {reason}\n")
+                pending = self.run_script("pending-analysis", self.prefix)
+                self.assertEqual(
+                    pending.stdout, f"R1-001 {self.prefix}-verdict-R1-001.json\n"
+                )
+
+    def test_matched_finding_takes_no_second_disposition(self):
+        """A match settles the finding as an analysis would."""
+        known = "Short loop (`src/a.py:6`)"
+        self.give_known_findings(known)
+        kept = verdict("R1-001", "IMPORTANT", "pre-existing-off-path")
+        self.put_records("verdicts-1.jsonl", [kept])
+        result = self.match_known(known)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        absent = str(self.path("reply-analyze-R1-001-1.json"))
+        for command, *args in (
+            ("analysis-record", "R1-001", absent),
+            ("analysis-skip", "R1-001"),
+            ("match-known", "R1-001"),
+        ):
+            with self.subTest(command=command):
+                again = self.run_script(command, self.prefix, *args)
+                self.assertEqual(again.returncode, 2, again.stdout + again.stderr)
+                self.assertEqual(again.stdout, "refused: R1-001 is already matched\n")
+        self.assertEqual(
+            self.records("analyses.jsonl"),
+            [{"kind": "known", "id": "R1-001", "side": known}],
+        )
+
+    def test_match_without_a_known_side_file_is_refused(self):
+        """The known side travels by file, so a missing one records nothing."""
+        self.give_known_findings("Short loop (`src/a.py:6`)")
+        kept = verdict("R1-001", "IMPORTANT", "pre-existing-off-path")
+        self.put_records("verdicts-1.jsonl", [kept])
+        result = self.run_script("match-known", self.prefix, "R1-001")
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertEqual(
+            result.stdout, f"refused: {self.prefix}-known-side-R1-001.txt is missing\n"
+        )
+        self.assertFalse(self.path("analyses.jsonl").exists())
+
+    def test_match_accepts_an_entry_whose_claim_lost_its_indent(self):
+        """The known side is the entry's first line, whatever follows it."""
+        known = "Short loop (`src/a.py:6`)"
+        kept = verdict("R1-001", "IMPORTANT", "pre-existing-off-path")
+        self.put_records("verdicts-1.jsonl", [kept])
+        for snapshot in (f"- {known}\n\tIt skips.\n", f"- {known}\n"):
+            with self.subTest(snapshot=snapshot):
+                self.put("known.md", snapshot)
+                self.path("analyses.jsonl").unlink(missing_ok=True)
+                result = self.match_known(known)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(
+                    self.records("analyses.jsonl"),
+                    [{"kind": "known", "id": "R1-001", "side": known}],
+                )
 
 
 class PendingAnalysisTest(RepliesTestCase):

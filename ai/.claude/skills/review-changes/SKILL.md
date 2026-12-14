@@ -36,10 +36,11 @@ their returned URLs/Org URIs; later completion or reclassification never removes
 an item from that list.
 
 Before each reviewer dispatch, rewrite `/tmp/review-changes-<topic>-known.md`
-with one line per ledger finding whose current disposition is
+with one entry per ledger finding whose current disposition is
 `pre-existing-off-path` with a created, reused, or reopened tracking record, in
-the format the `inspect-changes` **Known findings** input defines: its final
-title and location and a one-sentence claim.
+the two-line format the `inspect-changes` **Known findings** input defines.
+Put the final title and location on the first line and the one-sentence
+claim on the next, indented by two spaces.
 
 An entry is `unhandled` until a complete inspection produces no new findings
 after the filtering below and all required actions are handled. Its state then

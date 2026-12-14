@@ -144,9 +144,10 @@ commits above the original endpoint.
 Recheck handled-above dependencies as the entrypoint specifies: editing a
 higher remedy can reopen a lower entry as well. Retain previously recorded
 off-path dispositions, but reassess their applicability against the current
-report's final provenance and evidence. A known match supplies only its
-unverified draft tag, so it is reassessed against that tag alone. Commit
-remapping never authorizes suppression of a recurring unresolved defect.
+report's final provenance and evidence. Use the leading **Verified off-path**
+or **Draft** label on each known entry to distinguish a verifier's assessment
+from a draft tag. Commit remapping never authorizes suppression of a
+recurring unresolved defect.
 
 Revalidate previously empty members under **Empty range members**, retaining
 their initial comparisons alongside the current evidence. A rewrite that makes

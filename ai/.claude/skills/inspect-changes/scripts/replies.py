@@ -25,7 +25,9 @@ from rendering import (  # noqa: E402, RUF100  # pylint: disable=wrong-import-po
     claim_text,
     confidence_text,
     first_line,
+    known_sides,
     render_finding,
+    render_known_matches,
     render_proposal,
     render_request,
 )
@@ -333,9 +335,10 @@ def reply_selection(args, draft):
 
 
 def recorded(prefix, name):
-    """Return a header value the orchestrator recorded with the state file.
+    """Return a value the orchestrator recorded with Write.
 
-    Scope and baseline travel by file because they can hold shell quotes.
+    Scope, baseline and a known side travel by file because they can hold
+    shell quotes.
     """
     return required_text(Path(f"{prefix}-{name}.txt")).rstrip("\n")
 
@@ -569,21 +572,23 @@ def analysis_records(prefix):
     return read_records(analyses_path(prefix))
 
 
-def analyzed_ids(prefix):
-    """Return the IDs that count as analyzed: a body, rejection, or skip record."""
-    return {r["id"] for r in analysis_records(prefix) if r["kind"] != "corrected"}
+def dispositions(prefix):
+    """Map each settled ID to its analysis, rejection, skip or known match."""
+    return {
+        r["id"]: r["kind"] for r in analysis_records(prefix) if r["kind"] != "corrected"
+    }
 
 
 def require_pending(prefix, finding):
-    """Refuse an analysis record for a finding not pending analysis.
-
-    The analyses file is append-only, and assemble expects each record to name a
-    kept finding.
-    """
-    if finding in analyzed_ids(prefix):
-        raise Refusal(f"{finding} is already analyzed")
-    if finding not in unanalyzed(prefix):
+    """Return the kept verdict, refusing a second disposition for a finding."""
+    done = dispositions(prefix)
+    if finding in done:
+        action = "matched" if done[finding] == "known" else "analyzed"
+        raise Refusal(f"{finding} is already {action}")
+    kept = kept_verdicts(prefix)
+    if finding not in kept:
         raise Refusal(f"{finding} has no kept verdict")
+    return kept[finding]
 
 
 def provisional_view(reply):
@@ -651,6 +656,21 @@ def analysis_record(args):
     return 0
 
 
+def match_known(args):
+    """Set aside a verified match before dispatching analysts."""
+    verdict = require_pending(args.prefix, args.id)
+    if verdict["final_provenance"] != "pre-existing-off-path":
+        raise Refusal(f"{args.id} is not off-path")
+    side = recorded(args.prefix, f"known-side-{args.id}")
+    snapshot = required_text(Path(f"{args.prefix}-known.md"))
+    if side not in known_sides(snapshot):
+        raise Refusal("not in known findings")
+    record = {"kind": "known", "id": args.id, "side": side}
+    append_records(analyses_path(args.prefix), [record])
+    print(f"{args.id}: matched known finding")
+    return 0
+
+
 def analysis_skip(args):
     """Mark a finding's analysis as skipped (retry exhaustion or a cap stop)."""
     require_pending(args.prefix, args.id)
@@ -681,14 +701,15 @@ def recorded_verdicts(prefix):
     ]
 
 
+def kept_verdicts(prefix):
+    """Return the verifier's keeps by ID, in round order."""
+    return {v["id"]: v for v in recorded_verdicts(prefix) if v["outcome"] == "keep"}
+
+
 def unanalyzed(prefix):
-    """Return the IDs of kept findings with no analysis record yet."""
-    done = analyzed_ids(prefix)
-    return [
-        record["id"]
-        for record in recorded_verdicts(prefix)
-        if record["outcome"] == "keep" and record["id"] not in done
-    ]
+    """Return the IDs of kept findings still awaiting analysis."""
+    done = dispositions(prefix)
+    return [finding for finding in kept_verdicts(prefix) if finding not in done]
 
 
 def pending_analysis(args):
@@ -765,18 +786,21 @@ def summary_counts(prefix, records, listed, matched):
         f"analysis corrections: {listing(changes)}",
     ]
     if matched is not None:
-        parts.append(f"known findings matched: {len(matched)}")
+        parts += [
+            f"set aside as known: {listing(ids_of(records, 'known'))}",
+            f"known findings matched: {len(matched)}",
+        ]
     return "Counts: " + "; ".join(parts) + ".\n"
 
 
-def listed_findings(prefix, records):
-    """Return kept, unrejected verdicts, corrections applied."""
-    rejected = set(ids_of(records, "rejected"))
+def listed_findings(verdicts, records):
+    """Return the findings for the severity tiers, corrections applied."""
+    excluded = set(ids_of(records, "rejected", "known"))
     corrections = corrections_of(records)
     return [
         overlay(record, corrections.get(record["id"], {}))
-        for record in recorded_verdicts(prefix)
-        if record["outcome"] == "keep" and record["id"] not in rejected
+        for record in verdicts
+        if record["outcome"] == "keep" and record["id"] not in excluded
     ]
 
 
@@ -828,21 +852,6 @@ def logged_limitations(prefix):
     return optional_text(Path(f"{prefix}-limitations.md")).strip()
 
 
-def known_matches(prefix):
-    """Return the first matches line per known entry, or None without a snapshot.
-
-    Each pass that re-drafts a tracked defect logs another candidate line, so
-    only the first line naming each known entry is listed.
-    """
-    if review_text(f"{prefix}-known.md", size=0) is None:
-        return None
-    text = optional_text(Path(f"{prefix}-known-matches.md"))
-    first = {}
-    for line in filter(str.strip, text.splitlines()):
-        first.setdefault(line.rpartition(" — matches known: ")[2], line)
-    return list(first.values())
-
-
 def convergence_gap(prefix, records):
     """Return why the review files cannot back a converged report, or ""."""
     logged = logged_limitations(prefix)
@@ -866,10 +875,15 @@ def assemble(args):
         gap = convergence_gap(args.prefix, records)
         if gap:
             raise Refusal(f"converged, but {gap}")
-    listed = listed_findings(args.prefix, records)
+    verdicts = recorded_verdicts(args.prefix)
+    listed = listed_findings(verdicts, records)
     pieces = report_header(args) + severity_tiers(listed, records)
-    matched = known_matches(args.prefix)
-    if matched is not None:
+    snapshot = review_text(f"{args.prefix}-known.md", size=0)
+    drafts = optional_text(Path(f"{args.prefix}-known-matches.md"))
+    matched = render_known_matches(drafts, records, verdicts)
+    if snapshot is None and not matched:
+        matched = None
+    else:
         lines = "\n".join(matched) or "None."
         pieces.extend(["## Known findings matched\n", lines + "\n"])
     counts = summary_counts(args.prefix, records, listed, matched)
@@ -906,6 +920,7 @@ COMMANDS = (
         ],
     ),
     (verify_record, [PREFIX, FINDING, REPLY]),
+    (match_known, [PREFIX, FINDING]),
     (
         analysis_record,
         [PREFIX, FINDING, REPLY, arg("--provisional", action="store_true")],
