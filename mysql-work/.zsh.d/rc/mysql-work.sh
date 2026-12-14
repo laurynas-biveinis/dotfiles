@@ -199,7 +199,7 @@ mysql_add_cmake_flags() {
 		cmake_flags[$key]=""
 	fi
 	shift 3
-	cmake_flags[$key]+=" $@"
+	cmake_flags[$key]+=" $*"
 	return 0
 }
 
