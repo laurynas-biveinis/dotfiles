@@ -119,6 +119,8 @@ mysql_flag_key() {
 # A range must cover only versions that need its flags. Merge two ranges into
 # one only when every supported version between them needs the flags too, as
 # a build or the triggering source code shows; otherwise keep them separate.
+# Registering the same range and type again replaces the flags and warns on
+# stderr if the previous flags were nonempty.
 mysql_add_comp_flags() {
 	declare REPLY
 	if ! mysql_flag_key mysql_validate_compiler_flag_type "$@"; then
@@ -186,6 +188,7 @@ mysql_validate_cmake_flag_type() {
 
 # Registers CMake flags for the inclusive version range [start, end], under
 # the failure and range rules above mysql_add_comp_flags.
+# Registering the same range and type again appends to the existing flags.
 mysql_add_cmake_flags() {
 	declare REPLY
 	if ! mysql_flag_key mysql_validate_cmake_flag_type "$@"; then
