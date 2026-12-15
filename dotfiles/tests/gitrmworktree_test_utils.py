@@ -24,11 +24,15 @@ class GitRmWorktreeTestCase(unittest.TestCase):
         self.env.update(
             GIT_CONFIG_NOSYSTEM="1",
             GIT_CONFIG_GLOBAL="/dev/null",
-            GIT_CONFIG_COUNT="2",
+            GIT_CONFIG_COUNT="4",
             GIT_CONFIG_KEY_0="gc.auto",
             GIT_CONFIG_VALUE_0="0",
             GIT_CONFIG_KEY_1="maintenance.auto",
             GIT_CONFIG_VALUE_1="false",
+            GIT_CONFIG_KEY_2="protocol.file.allow",
+            GIT_CONFIG_VALUE_2="always",
+            GIT_CONFIG_KEY_3="protocol.ext.allow",
+            GIT_CONFIG_VALUE_3="always",
             GIT_AUTHOR_NAME="Worktree Test",
             GIT_AUTHOR_EMAIL="worktree@example.invalid",
             GIT_COMMITTER_NAME="Worktree Test",
@@ -136,15 +140,7 @@ class GitRmWorktreeTestCase(unittest.TestCase):
 
     def add_submodule(self, parent, source, name):
         """Commit a local submodule to its parent."""
-        self.git(
-            parent,
-            "-c",
-            "protocol.file.allow=always",
-            "submodule",
-            "add",
-            str(source),
-            name,
-        )
+        self.git(parent, "submodule", "add", str(source), name)
         self.git(parent, "commit", "-am", f"Add {name}")
 
     def create_populated_submodule(self, name="module", nested=False, embedded=False):
@@ -165,15 +161,7 @@ class GitRmWorktreeTestCase(unittest.TestCase):
         if embedded:
             self.git(self.worktree, "clone", str(source), name)
         else:
-            self.git(
-                self.worktree,
-                "-c",
-                "protocol.file.allow=always",
-                "submodule",
-                "update",
-                "--init",
-                "--recursive",
-            )
+            self.git(self.worktree, "submodule", "update", "--init", "--recursive")
         return self.worktree / name
 
     def create_tagged_commit(self, repo, tag, *options, root=False):

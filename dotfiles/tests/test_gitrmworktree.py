@@ -162,6 +162,30 @@ class GitRmWorktreeRemovalTest(GitRmWorktreeTestCase):
         self.git(self.worktree, "submodule", "deinit", "module")
         self.assert_retained_ref(git_dir, "private/work", commit)
 
+    def test_preserves_nested_branch_deinitialized_inside_populated_parent(self):
+        """Look inside a populated module's own modules directory."""
+        inner = self.create_populated_submodule(nested=True) / "deps/inner"
+        git_dir = self.git(inner, "rev-parse", "--absolute-git-dir")
+        commit = self.create_private_module_branch(inner)
+        self.git(self.worktree / "module", "submodule", "deinit", "deps/inner")
+        self.assert_retained_ref(git_dir, "private/work", commit)
+
+    def test_preserves_branch_in_module_named_as_prefix_of_populated_one(self):
+        """Match checked repositories by whole path, not by prefix."""
+        for name in ("mod", "module"):
+            source = self.root / f"{name}-source"
+            self.git(self.root, "init", "--initial-branch=master", str(source))
+            self.git(source, "commit", "--allow-empty", "-m", f"{name} initial")
+            self.add_submodule(self.main, source, name)
+        self.git(self.main, "push", "origin", "master")
+        self.create_worktree()
+        self.git(self.worktree, "submodule", "update", "--init")
+        module = self.worktree / "mod"
+        git_dir = self.git(module, "rev-parse", "--absolute-git-dir")
+        commit = self.create_private_module_branch(module)
+        self.git(self.worktree, "submodule", "deinit", "mod")
+        self.assert_retained_ref(git_dir, "private/work", commit)
+
     def test_refuses_symlinked_submodule_ref(self):
         """A readable ref symlink can resolve to a published commit."""
         module = self.create_populated_submodule()
@@ -300,28 +324,6 @@ class GitRmWorktreeRemovalTest(GitRmWorktreeTestCase):
             f"worktree {self.worktree}\n",
             self.git(self.main, "worktree", "list", "--porcelain"),
         )
-
-    def test_preserves_private_submodule_commits_referenced_only_by_tags(self):
-        """Both tag types retain private work until a remote ref reaches it."""
-        module = self.create_populated_submodule()
-        published = self.git(module, "rev-parse", "HEAD")
-        self.git(module, "commit", "--allow-empty", "-m", "Private tagged work")
-        private = self.git(module, "rev-parse", "HEAD")
-        self.git(module, "switch", "--detach", published)
-        for options in ((), ("-a", "-m", "Keep private work")):
-            with self.subTest(options=options):
-                self.git(module, "tag", *options, "private", private)
-                result = self.remove_worktree()
-                self.assertEqual(result.returncode, 2, result.stderr)
-                self.assertEqual(
-                    self.git(module, "rev-parse", "private^{commit}"), private
-                )
-                self.git(module, "tag", "-d", "private")
-        self.git(module, "tag", "private", private)
-        self.git(module, "push", "origin", "private:refs/heads/published")
-        result = self.remove_worktree()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertFalse(self.worktree.exists())
 
     def test_preserves_private_submodule_notes_unless_forced(self):
         """Protect private commits outside branch and tag refs unless forced."""

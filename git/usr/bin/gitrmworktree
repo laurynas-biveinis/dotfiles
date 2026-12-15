@@ -154,6 +154,7 @@ fi
 
 check_retained_modules() {
 	local dir="$1" entry
+	local -a checked_git_dirs
 	if [[ -L "$dir" || -e "$dir" && (! -d "$dir" || ! -r "$dir" || ! -x "$dir") ]]; then
 		>&2 echo "Cannot safely inspect submodule entry $dir"
 		return 1
@@ -165,8 +166,12 @@ check_retained_modules() {
 				return 1
 			fi
 		done
-		# git rm can leave core.worktree pointing at a deleted checkout.
-		GIT_DIR="$dir" GIT_WORK_TREE=. displaypath="$dir" "$CHECK_SUBMODULE" || return 1
+		# A one-line split would be a scalar, which (I) searches for a substring.
+		checked_git_dirs=("${(@f)CHECKED_GIT_DIRS}")
+		if ((! ${checked_git_dirs[(Ie)${dir:A}]})); then
+			# git rm can leave core.worktree pointing at a deleted checkout.
+			GIT_DIR="$dir" GIT_WORK_TREE=. displaypath="$dir" "$CHECK_SUBMODULE" || return 1
+		fi
 		check_retained_modules "$dir/modules" || return 1
 	else
 		for entry in "$dir"/*(DN); do
@@ -180,8 +185,9 @@ if [ $FORCE -ne 1 ]; then
 	MODULES_DIR=$(git rev-parse --git-path modules)
 	readonly MODULES_DIR
 	# foreach sets displaypath only for a single-argument command, which it
-	# runs through the shell.
-	if ! git submodule --quiet foreach --recursive "${(qq)CHECK_SUBMODULE}" ||
+	# runs through the shell. The walk skips the repositories it checked.
+	if ! CHECKED_GIT_DIRS=$(git submodule --quiet foreach --recursive \
+		"${(qq)CHECK_SUBMODULE} && git rev-parse --absolute-git-dir") ||
 		! check_retained_modules "${MODULES_DIR:a}"; then
 		popd || exit 1
 		exit 2

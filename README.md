@@ -126,6 +126,9 @@ tramp treesit which-key
   modules directory keeps after a submodule is deinitialized or removed, nested
   ones included. Unreadable, symlinked, or stray non-directory entries there
   also block removal. Ignored files are still removed.
+  If a submodule has commits outside its remote-tracking branches,
+  `gitrmworktree` asks that submodule's remotes, except local paths, for tags.
+  Removal stops if any of those commits is not reachable from them.
   A prefix argument passes `--force`, bypassing every script safety check and
   skipping pull/fetch. This can discard local and remote work. Forced detached
   removal skips branch deletion. Git operation failures are still reported;
@@ -141,7 +144,7 @@ tramp treesit which-key
   Without `--force`, the pull remote is used only for a matching upstream or a
   same-name remote-tracking branch already contained in the local branch.
   With no external push remote, removal uses the current local `master` without
-  contacting remotes.
+  contacting the parent repository's remotes.
   Otherwise, default removal checks the actual push destination for work absent
   from `master` and uses a deletion lease to protect concurrent remote updates.
   Multiple push URLs, or a push URL rewritten again during verification, are
