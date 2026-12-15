@@ -335,6 +335,39 @@ class GitRmWorktreeRemovalTest(GitRmWorktreeTestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(self.worktree.exists())
 
+    def test_local_graft_cannot_publish_a_private_commit(self):
+        """A graft can make a published commit a descendant of private work."""
+        module = self.create_populated_submodule()
+        published = self.git(module, "rev-parse", "HEAD")
+        private = self.create_tagged_commit(module, "private", root=True)
+        grafts = Path(
+            self.git(
+                module,
+                "rev-parse",
+                "--path-format=absolute",
+                "--git-path",
+                "info/grafts",
+            )
+        )
+        grafts.parent.mkdir(exist_ok=True)
+        grafts.write_text(f"{published} {private}\n", encoding="utf-8")
+        self.assert_rev_list_finds_nothing_unpushed(module)
+        self.assert_module_refusal(self.remove_worktree())
+        self.assertEqual(self.git(module, "rev-parse", "private"), private)
+
+    def test_local_replacement_cannot_retarget_a_private_tag(self):
+        """A replaced annotated tag can point private work at a published commit."""
+        module = self.create_populated_submodule()
+        self.git(module, "tag", "-m", "Published", "release")
+        private = self.create_tagged_commit(module, "private", "-m", "Private")
+        self.git(module, "replace", "refs/tags/private", "refs/tags/release")
+        self.assert_rev_list_finds_nothing_unpushed(module)
+        self.assert_module_refusal(self.remove_worktree())
+        self.assertEqual(
+            self.git(module, "--no-replace-objects", "rev-parse", "private^{commit}"),
+            private,
+        )
+
 
 class GitRmWorktreeSubmoduleStashTest(GitRmWorktreeTestCase):
     """Keep submodule stashes, including ones rev-list --all cannot see."""
@@ -378,12 +411,7 @@ class GitRmWorktreeSubmoduleStashTest(GitRmWorktreeTestCase):
         older = self.stash_module_work(module)
         newer = self.stash_module_work(module, "published stash\n")
         self.git(module, "push", "origin", f"{newer}:refs/heads/published-stash")
-        self.assertEqual(
-            self.git(
-                module, "rev-list", "-n", "1", "HEAD", "--all", "--not", "--remotes"
-            ),
-            "",
-        )
+        self.assert_rev_list_finds_nothing_unpushed(module)
         self.assertEqual(
             self.git(module, "rev-list", "-n", "1", older, "--not", "--remotes"), older
         )

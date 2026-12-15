@@ -109,6 +109,15 @@ class GitRmWorktreeTestCase(unittest.TestCase):
         self.git(self.main, "config", "branch.topic.merge", "refs/heads/base")
         return base, commit
 
+    def assert_rev_list_finds_nothing_unpushed(self, repo):
+        """Assert the check's query, without its guards, finds nothing to keep."""
+        self.assertEqual(
+            self.git(
+                repo, "rev-list", "-n", "1", "HEAD", "--all", "--not", "--remotes"
+            ),
+            "",
+        )
+
     def assert_module_refusal(self, result, path="module"):
         """Assert that a submodule guard refused removal, naming the path."""
         self.assertEqual(result.returncode, 2, result.stderr)
@@ -166,6 +175,14 @@ class GitRmWorktreeTestCase(unittest.TestCase):
                 "--recursive",
             )
         return self.worktree / name
+
+    def create_tagged_commit(self, repo, tag, *options, root=False):
+        """Create a commit reachable only through its tag."""
+        tree = self.git(repo, "rev-parse", "HEAD^{tree}")
+        parent = () if root else ("-p", "HEAD")
+        commit = self.git(repo, "commit-tree", tree, *parent, "-m", tag)
+        self.git(repo, "tag", *options, tag, commit)
+        return commit
 
     def create_private_module_branch(self, module):
         """Leave the private commit reachable only through its branch."""

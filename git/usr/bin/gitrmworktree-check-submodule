@@ -20,7 +20,9 @@ stash_refs=$(git for-each-ref --format="%(refname)" refs/stash 2>&1) &&
 	refs_dir=$(git rev-parse --git-path refs) &&
 	ref_links=$(find "$refs_dir" -type l -print) &&
 	test -z "$ref_links" &&
-	unpushed=$(git rev-list -n 1 HEAD --all --not --remotes --) &&
+	# Local grafts and replacements can make a private commit look published.
+	unpushed=$(GIT_GRAFT_FILE='' git --no-replace-objects rev-list \
+		-n 1 HEAD --all --not --remotes --) &&
 	test -z "$unpushed" || {
 		test -z "$stash_refs" || printf "%s\n" "$stash_refs" >&2
 		test -z "$ref_links" || printf "%s\n" "$ref_links" >&2
