@@ -27,6 +27,10 @@ if [ -z "${WORKTREE_PATH:-}" ]; then
 fi
 
 readonly WORKTREE_DIR="$WORKTREE_PATH:t"
+# Resolve before pushd, which would change what a relative $0 names. :P
+# follows a Stow link to the checkout, which has the helper, and resolves ..
+# after a linked directory as the kernel did.
+readonly CHECK_SUBMODULE=${0:P:h}/gitrmworktree-check-submodule
 
 pushd "$WORKTREE_PATH" || exit 1
 
@@ -148,28 +152,6 @@ if [ $FORCE -ne 1 ] && [ "$BRANCH_NAME" = "$TRUNK_BRANCH" ]; then
 	exit 2
 fi
 
-readonly CHECK_SUBMODULE='
-	stash_symbolic_status=0
-	git symbolic-ref --quiet refs/stash >/dev/null || stash_symbolic_status=$?
-	stash_refs=$(git for-each-ref --format="%(refname)" refs/stash 2>&1) &&
-		test -z "$stash_refs" &&
-		test "$stash_symbolic_status" -eq 1 &&
-		# rev-list --all silently skips ref directories it cannot read; find
-		# exits nonzero on them instead. Git also follows ref symlinks, which
-		# find does not, and silently drops one whose target it cannot stat,
-		# which macOS find -L also misses, so refuse any.
-		refs_dir=$(git rev-parse --git-path refs) &&
-		ref_links=$(find "$refs_dir" -type l -print) &&
-		test -z "$ref_links" &&
-		unpushed=$(git rev-list -n 1 HEAD --all --not --remotes --) &&
-		test -z "$unpushed" || {
-		test -z "$stash_refs" || printf "%s\n" "$stash_refs" >&2
-		test -z "$ref_links" || printf "%s\n" "$ref_links" >&2
-		>&2 echo "$displaypath has unpushed commits, a stash or a ref symlink, or cannot be read"
-		exit 1
-	}
-'
-
 check_retained_modules() {
 	local dir="$1" entry
 	if [[ -L "$dir" || -e "$dir" && (! -d "$dir" || ! -r "$dir" || ! -x "$dir") ]]; then
@@ -184,7 +166,7 @@ check_retained_modules() {
 			fi
 		done
 		# git rm can leave core.worktree pointing at a deleted checkout.
-		GIT_DIR="$dir" GIT_WORK_TREE=. displaypath="$dir" sh -c "$CHECK_SUBMODULE" || return 1
+		GIT_DIR="$dir" GIT_WORK_TREE=. displaypath="$dir" "$CHECK_SUBMODULE" || return 1
 		check_retained_modules "$dir/modules" || return 1
 	else
 		for entry in "$dir"/*(DN); do
@@ -197,7 +179,9 @@ if [ $FORCE -ne 1 ]; then
 	# --path-format=absolute would resolve a symlink at the modules root.
 	MODULES_DIR=$(git rev-parse --git-path modules)
 	readonly MODULES_DIR
-	if ! git submodule --quiet foreach --recursive "$CHECK_SUBMODULE" ||
+	# foreach sets displaypath only for a single-argument command, which it
+	# runs through the shell.
+	if ! git submodule --quiet foreach --recursive "${(qq)CHECK_SUBMODULE}" ||
 		! check_retained_modules "${MODULES_DIR:a}"; then
 		popd || exit 1
 		exit 2

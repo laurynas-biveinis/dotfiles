@@ -5,7 +5,7 @@ import shutil
 import unittest
 from pathlib import Path
 
-from gitrmworktree_test_utils import GitRmWorktreeTestCase
+from gitrmworktree_test_utils import SCRIPT, GitRmWorktreeTestCase
 
 
 class GitRmWorktreeTest(GitRmWorktreeTestCase):
@@ -784,6 +784,62 @@ class GitRmWorktreeForceTest(GitRmWorktreeTestCase):
         result = self.remove_worktree("--force")
         self.assert_local_removal(result, returncode=1)
         self.assertEqual(self.git(self.remote, "rev-parse", "topic"), commit)
+
+
+class GitRmWorktreeHelperLookupTest(GitRmWorktreeTestCase):
+    """Find the submodule check beside the script, however it is invoked."""
+
+    def install_scripts(
+        self, directory, names=("gitrmworktree", "gitrmworktree-check-submodule")
+    ):
+        """Copy the named scripts, keeping their mode, into a new directory."""
+        directory.mkdir(parents=True)
+        for name in names:
+            shutil.copy2(SCRIPT.with_name(name), directory / name)
+
+    def assert_refusal_without_helper(self):
+        """Refuse rather than skip the check when the helper is missing."""
+        self.install_scripts(self.root / "bin", names=("gitrmworktree",))
+        topic = self.git(self.main, "rev-parse", "refs/heads/topic")
+        result = self.remove_worktree(script=self.root / "bin/gitrmworktree")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn(
+            str(self.root / "bin/gitrmworktree-check-submodule"), result.stderr
+        )
+        self.assertTrue(self.worktree.is_dir())
+        self.assertEqual(self.git(self.main, "rev-parse", "refs/heads/topic"), topic)
+
+    def test_refuses_populated_module_without_helper(self):
+        """git submodule foreach must fail when it cannot run the helper."""
+        # An embedded module leaves the modules-directory walk nothing to check.
+        self.create_populated_submodule(embedded=True)
+        self.assert_refusal_without_helper()
+
+    def test_refuses_retained_module_without_helper(self):
+        """The modules-directory walk must fail when it cannot run the helper."""
+        self.create_populated_submodule()
+        self.git(self.worktree, "submodule", "deinit", "module")
+        self.assert_refusal_without_helper()
+
+    def test_finds_helper_through_a_relative_link_into_a_quoted_directory(self):
+        """Find the helper the way a Stow link runs it, at a path foreach must quote."""
+        self.create_populated_submodule()
+        self.install_scripts(self.root / "it's bin")
+        (self.root / "bin").mkdir()
+        (self.root / "bin/gitrmworktree").symlink_to(
+            Path("..", "it's bin", "gitrmworktree")
+        )
+        self.assert_local_removal(self.remove_worktree(script="bin/gitrmworktree"))
+
+    def test_resolves_dot_dot_after_a_linked_directory_physically(self):
+        """The kernel, not the lexical path, decides what .. after a link names."""
+        self.create_populated_submodule()
+        self.install_scripts(self.root / "real/bin")
+        (self.root / "real/sub").mkdir()
+        (self.root / "link").symlink_to(Path("real", "sub"))
+        self.assert_local_removal(
+            self.remove_worktree(script="link/../bin/gitrmworktree")
+        )
 
 
 if __name__ == "__main__":

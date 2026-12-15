@@ -41,7 +41,7 @@ export ASDF_PYTHON_VERSION="${ASDF_PYTHON_VERSION:-system}"
 
 # Everything shellcheck -x covers: every non-Zsh shell file
 # super-linter shellchecks — the root scripts, the module files, and the
-# extension-less #!/bin/sh programs under */usr/bin/, which CI has linted all
+# extension-less programs under */usr/bin/, which CI has linted all
 # along. shellcheck refuses Zsh (SC1071), so ZSH_FILES carries that dialect. A
 # shebang decides membership here, so this list is named. SHFMT_FILES takes it
 # whole, so the entries beyond the root are format-checked locally too.
@@ -71,6 +71,7 @@ readonly SHELL_FILES=(
 	ripgrep/.zsh.d/env/ripgrep.sh
 	rust/.zsh.d/env/rust.sh
 	ccache/usr/bin/ccachestats
+	git/usr/bin/gitrmworktree-check-submodule
 	git/usr/bin/gittake
 	nightly/usr/bin/reloadnightly
 	rust/usr/bin/rustupdate

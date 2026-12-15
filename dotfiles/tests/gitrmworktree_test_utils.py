@@ -66,13 +66,13 @@ class GitRmWorktreeTestCase(unittest.TestCase):
         self.git(self.worktree, "push", "-u", "origin", branch)
         return self.git(self.worktree, "rev-parse", "HEAD")
 
-    def remove_worktree(self, *options, target=None):
+    def remove_worktree(self, *options, target=None, script=SCRIPT):
         """Invoke the public command without loading personal Zsh configuration."""
         return subprocess.run(
             [
                 "/bin/zsh",
                 "-df",
-                str(SCRIPT),
+                str(script),
                 *options,
                 str(self.worktree if target is None else target),
             ],
