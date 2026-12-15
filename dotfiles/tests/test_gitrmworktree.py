@@ -181,9 +181,9 @@ class GitRmWorktreeTestCase(unittest.TestCase):
         self.assert_module_refusal(self.remove_worktree(), git_dir)
         self.assertEqual(self.git(git_dir, "--work-tree=.", "rev-parse", ref), expected)
 
-    def stash_module_work(self, module):
+    def stash_module_work(self, module, content="stashed work\n"):
         """Return the stash ID before the module checkout can disappear."""
-        (module / "content").write_text("stashed work\n", encoding="utf-8")
+        (module / "content").write_text(content, encoding="utf-8")
         self.git(module, "stash", "push", "-m", "Keep this")
         return self.git(module, "rev-parse", "refs/stash")
 
@@ -369,34 +369,6 @@ class GitRmWorktreeRemovalTest(GitRmWorktreeTestCase):
         self.assert_retained_ref(git_dir, "private/work^{commit}", commit)
         self.assertTrue(self.worktree.is_dir())
 
-    def test_preserves_submodule_stash(self):
-        """Protect a module stash even when its checkout is clean."""
-        module = self.create_populated_submodule()
-        stash = self.stash_module_work(module)
-        result = self.remove_worktree()
-        self.assertEqual(result.returncode, 2, result.stderr)
-        self.assertEqual(self.git(module, "rev-parse", "refs/stash"), stash)
-
-    def test_preserves_deinitialized_submodule_stash(self):
-        """Deinit leaves the stash in the worktree's module repository."""
-        module = self.create_populated_submodule()
-        git_dir = self.git(module, "rev-parse", "--absolute-git-dir")
-        stash = self.stash_module_work(module)
-        self.git(self.worktree, "submodule", "deinit", "module")
-        self.assert_retained_ref(git_dir, "refs/stash", stash)
-
-    def test_preserves_removed_submodule_stash(self):
-        """A merged removal is safe only once the retained stash is gone."""
-        module = self.create_populated_submodule()
-        git_dir = self.git(module, "rev-parse", "--absolute-git-dir")
-        stash = self.stash_module_work(module)
-        self.git(self.worktree, "rm", "module")
-        self.git(self.worktree, "commit", "-m", "Remove module")
-        self.git(self.main, "merge", "--ff-only", "topic")
-        self.assert_retained_ref(git_dir, "refs/stash", stash)
-        self.git(git_dir, "--work-tree=.", "stash", "clear")
-        self.assert_local_removal(self.remove_worktree())
-
     def test_refuses_symlinks_in_retained_modules(self):
         """Check the modules path itself as well as repository entries."""
         module = self.create_populated_submodule()
@@ -493,19 +465,6 @@ class GitRmWorktreeRemovalTest(GitRmWorktreeTestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(self.worktree.exists())
 
-    def test_refuses_unreadable_stash_reference(self):
-        """Distinguish a missing module stash from an unreadable stash ref."""
-        module = self.create_populated_submodule()
-        git_dir = Path(self.git(module, "rev-parse", "--absolute-git-dir"))
-        for contents in ("not-an-object-id\n", "ref: refs/heads/missing\n"):
-            with self.subTest(contents=contents):
-                (git_dir / "refs/stash").write_text(contents, encoding="utf-8")
-                result = self.remove_worktree()
-                self.assertEqual(result.returncode, 2, result.stderr)
-                self.assertEqual(
-                    (git_dir / "refs/stash").read_text(encoding="utf-8"), contents
-                )
-
     def test_force_removes_locked_worktree_with_private_submodule_work(self):
         """Force overrides locks as well as private module commits and stashes."""
         module = self.create_populated_submodule()
@@ -555,6 +514,61 @@ class GitRmWorktreeRemovalTest(GitRmWorktreeTestCase):
         result = self.remove_worktree("--force")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(self.worktree.exists())
+
+
+class GitRmWorktreeSubmoduleStashTest(GitRmWorktreeTestCase):
+    """Keep submodule stashes, including ones rev-list --all cannot see."""
+
+    def test_preserves_deinitialized_submodule_stash(self):
+        """Deinit leaves the stash in the worktree's module repository."""
+        module = self.create_populated_submodule()
+        git_dir = self.git(module, "rev-parse", "--absolute-git-dir")
+        stash = self.stash_module_work(module)
+        self.git(self.worktree, "submodule", "deinit", "module")
+        self.assert_retained_ref(git_dir, "refs/stash", stash)
+
+    def test_preserves_removed_submodule_stash(self):
+        """A merged removal is safe only once the retained stash is gone."""
+        module = self.create_populated_submodule()
+        git_dir = self.git(module, "rev-parse", "--absolute-git-dir")
+        stash = self.stash_module_work(module)
+        self.git(self.worktree, "rm", "module")
+        self.git(self.worktree, "commit", "-m", "Remove module")
+        self.git(self.main, "merge", "--ff-only", "topic")
+        self.assert_retained_ref(git_dir, "refs/stash", stash)
+        self.git(git_dir, "--work-tree=.", "stash", "clear")
+        self.assert_local_removal(self.remove_worktree())
+
+    def test_refuses_unreadable_stash_reference(self):
+        """Distinguish a missing module stash from an unreadable stash ref."""
+        module = self.create_populated_submodule()
+        git_dir = Path(self.git(module, "rev-parse", "--absolute-git-dir"))
+        for contents in ("not-an-object-id\n", "ref: refs/heads/missing\n"):
+            with self.subTest(contents=contents):
+                (git_dir / "refs/stash").write_text(contents, encoding="utf-8")
+                result = self.remove_worktree()
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertEqual(
+                    (git_dir / "refs/stash").read_text(encoding="utf-8"), contents
+                )
+
+    def test_preserves_older_stash_behind_published_tip(self):
+        """rev-list --all misses a stash kept only in the reflog."""
+        module = self.create_populated_submodule()
+        older = self.stash_module_work(module)
+        newer = self.stash_module_work(module, "published stash\n")
+        self.git(module, "push", "origin", f"{newer}:refs/heads/published-stash")
+        self.assertEqual(
+            self.git(
+                module, "rev-list", "-n", "1", "HEAD", "--all", "--not", "--remotes"
+            ),
+            "",
+        )
+        self.assertEqual(
+            self.git(module, "rev-list", "-n", "1", older, "--not", "--remotes"), older
+        )
+        self.assert_module_refusal(self.remove_worktree())
+        self.assertEqual(self.git(module, "rev-parse", "stash@{1}"), older)
 
 
 class GitRmWorktreeRemoteTest(GitRmWorktreeTestCase):
