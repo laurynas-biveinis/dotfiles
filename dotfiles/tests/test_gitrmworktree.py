@@ -330,8 +330,7 @@ class GitRmWorktreeRemovalTest(GitRmWorktreeTestCase):
         module = self.create_populated_submodule()
         self.git(module, "notes", "add", "-m", "Private note")
         note = self.git(module, "rev-parse", "refs/notes/commits")
-        result = self.remove_worktree()
-        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assert_module_refusal(self.remove_worktree())
         self.assertEqual(self.git(module, "rev-parse", "refs/notes/commits"), note)
         result = self.remove_worktree("--force")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -401,8 +400,7 @@ class GitRmWorktreeSubmoduleStashTest(GitRmWorktreeTestCase):
         for contents in ("not-an-object-id\n", "ref: refs/heads/missing\n"):
             with self.subTest(contents=contents):
                 (git_dir / "refs/stash").write_text(contents, encoding="utf-8")
-                result = self.remove_worktree()
-                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assert_module_refusal(self.remove_worktree())
                 self.assertEqual(
                     (git_dir / "refs/stash").read_text(encoding="utf-8"), contents
                 )
@@ -528,11 +526,7 @@ class GitRmWorktreeRemoteTest(GitRmWorktreeTestCase):
         remote_tip = self.git(self.worktree, "rev-parse", "HEAD")
         self.git(self.worktree, "push", "origin", "topic")
         self.git(self.worktree, "reset", "--hard", "master")
-        result = self.remove_worktree()
-        self.assertEqual(result.returncode, 2, result.stderr)
-        self.assertIn(
-            "Remote branch origin/topic has commits not in master", result.stderr
-        )
+        self.assert_remote_refusal(self.remove_worktree())
         self.assertEqual(self.git(self.worktree, "rev-parse", "HEAD"), base)
         self.assertEqual(self.git(self.remote, "rev-parse", "topic"), remote_tip)
 
@@ -555,8 +549,7 @@ class GitRmWorktreeRemoteTest(GitRmWorktreeTestCase):
             "remote.origin.fetch",
             "+refs/heads/master:refs/remotes/origin/master",
         )
-        result = self.remove_worktree()
-        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assert_remote_refusal(self.remove_worktree())
         self.assertEqual(self.git(self.remote, "rev-parse", "topic"), remote_tip)
         self.assertEqual(self.git(self.worktree, "rev-parse", "HEAD"), base)
 
@@ -605,8 +598,7 @@ exec "$WORKTREE_TEST_GIT" "$@"
         self.git(self.root, "clone", "--bare", str(self.remote), str(published))
         remote_tip = self.advance_remote_topic(published)
         self.git(self.main, "remote", "set-url", "--push", "origin", str(published))
-        result = self.remove_worktree()
-        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assert_remote_refusal(self.remove_worktree())
         self.assertEqual(self.git(published, "rev-parse", "topic"), remote_tip)
         self.assertEqual(self.git(self.worktree, "rev-parse", "HEAD"), base)
 

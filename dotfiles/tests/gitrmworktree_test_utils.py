@@ -122,21 +122,27 @@ class GitRmWorktreeTestCase(unittest.TestCase):
             "",
         )
 
+    def assert_refusal(self, result, line):
+        """Assert a status-2 removal refusal with line as a full stderr line."""
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn(line, result.stderr.splitlines())
+
     def assert_module_refusal(self, result, path="module"):
         """Assert that a submodule guard refused removal, naming the path."""
-        self.assertEqual(result.returncode, 2, result.stderr)
-        self.assertIn(
+        self.assert_refusal(
+            result,
             f"{path} has unpushed commits, a stash or a ref symlink, or cannot be read",
-            result.stderr.splitlines(),
+        )
+
+    def assert_remote_refusal(self, result):
+        """Assert that unmerged commits on the remote blocked removal."""
+        self.assert_refusal(
+            result, "Remote branch origin/topic has commits not in master"
         )
 
     def assert_inspection_refusal(self, result, path, kind="entry"):
         """Assert that the retained-module walk refused a path it cannot trust."""
-        self.assertEqual(result.returncode, 2, result.stderr)
-        self.assertIn(
-            f"Cannot safely inspect submodule {kind} {path}",
-            result.stderr.splitlines(),
-        )
+        self.assert_refusal(result, f"Cannot safely inspect submodule {kind} {path}")
 
     def add_submodule(self, parent, source, name):
         """Commit a local submodule to its parent."""
