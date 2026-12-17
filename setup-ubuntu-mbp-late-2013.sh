@@ -2,13 +2,29 @@
 
 set -eu
 
+# Not actually meant for running as an invoked script, but rather as a sequence
+# of steps to consult and copy and paste into the terminal, and to do some
+# unscripted steps manually.
+
+# Linux 7.3 moved applesmc fan control to hwmon. Ubuntu 26.10 still ships
+# mbpfan 2.4.
 sudo apt update
+sudo apt install mbpfan curl lm-sensors
+# If this prints a version below 2.5.0, run the next three commands
+dpkg-query -W -f='${Version}\n' mbpfan
+curl -fsSL -o /tmp/mbpfan_2.5.0-1_amd64.deb https://launchpad.net/ubuntu/+archive/primary/+files/mbpfan_2.5.0-1_amd64.deb
+echo '3cbe3aace140fd7dfa471e83cc3bbede1a1151dffbac0f4b92d3d201fafe50eb  /tmp/mbpfan_2.5.0-1_amd64.deb' |
+	sha256sum -c - && sudo dpkg -i /tmp/mbpfan_2.5.0-1_amd64.deb
+rm -f /tmp/mbpfan_2.5.0-1_amd64.deb
+# A crash-looping 2.4 can exhaust the start limit that 2.5 then inherits
+sudo systemctl reset-failed mbpfan.service
+sudo systemctl enable --now mbpfan.service
+# Wait 10 seconds for mbpfan's startup checks; a crash loop ends in "failed"
+systemctl is-active mbpfan.service
+sensors
 
-sudo apt install tlp tlp-rdw powertop mbpfan acpid
-
-sudo systemctl enable mbpfan.service
-sudo systemctl daemon-reload
-sudo systemctl start mbpfan.service
+# Power management
+sudo apt install tlp tlp-rdw powertop acpid
 
 # Blacklist nouveau
 sudo tee /etc/modprobe.d/blacklist-nvidia-nouveau.conf >/dev/null <<'EOF'
