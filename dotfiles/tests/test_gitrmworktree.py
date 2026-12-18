@@ -235,6 +235,22 @@ class GitRmWorktreeRemovalTest(GitRmWorktreeTestCase):
         self.assertIn("refs/heads/linked\n", result.stderr)
         self.assertEqual(link.readlink(), Path("published"))
 
+    @unittest.skipIf(os.geteuid() == 0, "root can read mode 000 files")
+    def test_refuses_unreadable_submodule_ref_file(self):
+        """A caller's GIT_REF_PARANOIA=0 must not hide a private branch."""
+        module = self.create_populated_submodule()
+        commit = self.create_private_module_branch(module)
+        git_dir = Path(self.git(module, "rev-parse", "--absolute-git-dir"))
+        ref = git_dir / "refs/heads/private/work"
+        ref.chmod(0)
+        with self.assertRaises(PermissionError):
+            ref.read_bytes()
+        self.assert_module_refusal(self.remove_worktree())
+        self.env["GIT_REF_PARANOIA"] = "0"
+        self.assert_module_refusal(self.remove_worktree())
+        ref.chmod(0o644)
+        self.assertEqual(self.git(module, "rev-parse", "private/work"), commit)
+
     @unittest.skipIf(os.geteuid() == 0, "root can list mode 0111 directories")
     def test_refuses_unreadable_submodule_ref_directory(self):
         """Git can silently omit a private branch from rev-list --all."""

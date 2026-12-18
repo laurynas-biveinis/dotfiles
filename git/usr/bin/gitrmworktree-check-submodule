@@ -8,6 +8,9 @@ set -euo pipefail
 
 : "${displaypath:?}"
 
+# Otherwise GIT_REF_PARANOIA=0 can hide unreadable refs from rev-list --all.
+export GIT_REF_PARANOIA=1
+
 first_unpushed() {
 	# Local grafts and replacements can make a private commit look published.
 	# A partial clone would fetch each missing object from its promisor remote.
