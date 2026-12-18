@@ -33,7 +33,7 @@ emacs_batch \
 
 # Validate `declare-function' arglists against available dependency sources.
 emacs_batch \
-	-L "$repo_root/emacs/.emacs.d/elpa/mu4e-autotask-1.0.0" \
+	-L "$repo_root/emacs/.emacs.d/elpa/mu4e-autotask-1.1.0" \
 	-L "$repo_root/emacs/.emacs.d/elpa/request-20250219.2213" \
 	--eval '(progn
                   (require (quote check-declare))
