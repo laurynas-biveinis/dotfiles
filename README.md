@@ -127,9 +127,9 @@ tramp treesit which-key
   submodules, including embedded ones with their own `.git` directories.
   Unreadable, symlinked, or stray non-directory entries there also block
   removal. Ignored files are still removed.
-  If a submodule has commits outside its remote-tracking branches,
-  `gitrmworktree` asks that submodule's remotes, except local paths, for tags.
-  Removal stops if any of those commits is not reachable from them.
+  Submodule commits must be reachable from a remote-tracking branch or
+  an advertised branch or tag. Remote-tracking branches don't count if
+  any remote has a local path.
   Per-worktree refs (`refs/worktree/`, `refs/bisect/`, `refs/rewritten/`) also
   block removal.
   A prefix argument passes `--force`, bypassing every script safety check and

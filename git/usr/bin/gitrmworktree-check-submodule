@@ -11,46 +11,70 @@ set -euo pipefail
 # Otherwise GIT_REF_PARANOIA=0 can hide unreadable refs from rev-list --all.
 export GIT_REF_PARANOIA=1
 
+all_urls_external() {
+	local fetch_url push_urls url
+	# Fetch uses only the first URL; push falls back to all of them.
+	fetch_url=$(git remote get-url -- "$1") || return 1
+	push_urls=$(git remote get-url --push --all -- "$1") || return 1
+	while IFS= read -r url; do
+		# A colon before the first slash also covers scp-style URLs.
+		[[ $url == *:* && ${url%%:*} != */* && $url != file://* ]] || return 1
+	done <<<"$fetch_url"$'\n'"$push_urls"
+}
+
 first_unpushed() {
 	# Local grafts and replacements can make a private commit look published.
 	# A partial clone would fetch each missing object from its promisor remote.
-	GIT_GRAFT_FILE='' GIT_NO_LAZY_FETCH=1 git --no-replace-objects rev-list \
-		-n 1 "$@" HEAD --all --not --remotes --
+	sed -n 's/^\([0-9a-f]*\)[[:space:]].*/^\1/p' |
+		GIT_GRAFT_FILE='' GIT_NO_LAZY_FETCH=1 git --no-replace-objects rev-list \
+			-n 1 "$@" HEAD --all --stdin --
 }
 
 check_commits() {
-	unpushed=$(first_unpushed) || return 1
+	local published=''
+	remotes=$(git remote) || return 1
+	# A self-fetch or push can write any tracking ref, under any remote's name,
+	# without making another copy.
+	while IFS= read -r remote; do
+		test -n "$remote" || continue
+		all_urls_external "$remote" || {
+			local_remote=$remote
+			break
+		}
+	done <<<"$remotes"
+	if [ -z "$local_remote" ]; then
+		# Snapshot tips in ls-remote format: a fetch can add refs during the
+		# remote lookup below.
+		published=$(git for-each-ref --format='%(objectname) %(refname)' refs/remotes/) || return 1
+	fi
+	unpushed=$(first_unpushed <<<"$published") || return 1
 	test -n "$unpushed" || return 0
 
-	# A local repository, the module itself included, could advertise a tag
-	# on the only copy of a commit. The -c below refuses local paths and
+	# A local repository, the module itself included, could advertise a branch
+	# or tag on the only copy of a commit. The -c below refuses local paths and
 	# file:// URLs, and GIT_ALLOW_PROTOCOL overrides it. Other transports are
 	# trusted even when they reach a local repository (ext::, ssh://localhost).
 	case ":${GIT_ALLOW_PROTOCOL-}:" in
 	*:file:*)
-		>&2 echo "$displaypath: GIT_ALLOW_PROTOCOL allows file, not checking remote tags"
+		>&2 echo "$displaypath: GIT_ALLOW_PROTOCOL allows file, not checking remote branches and tags"
 		return 1
 		;;
 	esac
-	remotes=$(git remote) || return 1
-	tags=
 	# Unlike for, read neither splits nor globs a hand-edited remote name.
 	while IFS= read -r remote; do
 		test -n "$remote" || continue
 		# git submodule foreach exports GIT_PROTOCOL_FROM_USER=0 too. Apply
 		# the same protocol policy to retained modules.
 		if ! advertised=$(GIT_PROTOCOL_FROM_USER=0 \
-			git -c protocol.file.allow=never ls-remote --tags -- "$remote"); then
+			git -c protocol.file.allow=never ls-remote --heads --tags -- "$remote"); then
 			# A failed lookup only leaves commits unverified.
-			>&2 echo "$displaypath: cannot list tags of remote $remote"
+			>&2 echo "$displaypath: cannot list branches and tags of remote $remote"
 			continue
 		fi
-		tags+=$advertised$'\n'
+		published+=$'\n'$advertised
 		# Exclude advertised objects, including peeled commits, even if a
 		# local tag of the same name points elsewhere. Some may be unfetched.
-		unpushed=$(printf "%s" "$tags" |
-			sed -n 's/^\([0-9a-f]*\)[[:space:]].*/^\1/p' |
-			first_unpushed --ignore-missing --stdin) || return 1
+		unpushed=$(first_unpushed --ignore-missing <<<"$published") || return 1
 		test -n "$unpushed" || return 0
 	done <<<"$remotes"
 	return 1
@@ -58,6 +82,7 @@ check_commits() {
 
 ref_links=
 unpushed=
+local_remote=
 stash_symbolic_status=0
 git symbolic-ref --quiet refs/stash >/dev/null || stash_symbolic_status=$?
 if stash_refs=$(git for-each-ref --format="%(refname)" refs/stash 2>&1) &&
@@ -83,5 +108,7 @@ fi
 test -z "$stash_refs" || printf "%s\n" "$stash_refs" >&2
 test -z "$ref_links" || printf "%s\n" "$ref_links" >&2
 test -z "$unpushed" || printf "%s: cannot verify publication of commit %s\n" "$displaypath" "$unpushed" >&2
+test -z "$unpushed" || test -z "$local_remote" ||
+	printf "%s: remote %s has a local path, so remote-tracking branches don't count\n" "$displaypath" "$local_remote" >&2
 >&2 echo "$displaypath has unpushed commits, a stash or a ref symlink, or cannot be read"
 exit 1

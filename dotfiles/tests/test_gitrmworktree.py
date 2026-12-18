@@ -5,7 +5,7 @@ import shutil
 import unittest
 from pathlib import Path
 
-from gitrmworktree_test_utils import SCRIPT, GitRmWorktreeTestCase
+from gitrmworktree_test_utils import SCRIPT, GitRmWorktreeTestCase, ext_url
 
 
 class GitRmWorktreeTest(GitRmWorktreeTestCase):
@@ -428,7 +428,7 @@ class GitRmWorktreeEmbeddedSubmoduleTest(GitRmWorktreeTestCase):
     def test_refuses_symlinked_modules_directory(self):
         """Only the second populated module's root exposes the symlink."""
         module = self.create_populated_submodule(nested=True, embedded=True)
-        self.git(module, "clone", str(self.root / "module-source"), "deps/inner")
+        self.git(module, "clone", ext_url(self.module_source), "deps/inner")
         target = self.root / "target"
         target.mkdir()
         link = module / "deps/inner/.git/modules"

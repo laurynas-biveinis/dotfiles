@@ -10,6 +10,12 @@ from pathlib import Path
 SCRIPT = Path(__file__).resolve().parents[2] / "git/usr/bin/gitrmworktree"
 
 
+def ext_url(path):
+    """Simulate a non-local remote with Git's ext transport."""
+    escaped = str(path).replace("%", "%%").replace(" ", "% ")
+    return f"ext::git %s {escaped}"
+
+
 class GitRmWorktreeTestCase(unittest.TestCase):
     """Refusals must preserve both the worktree and its branches."""
 
@@ -42,6 +48,7 @@ class GitRmWorktreeTestCase(unittest.TestCase):
         )
         self.main = self.root / "main"
         self.remote = self.root / "remote.git"
+        self.module_source = self.root / "module %source"
         self.worktree = self.root / "worktree"
         self.git(
             self.root, "init", "--bare", "--initial-branch=master", str(self.remote)
@@ -146,12 +153,12 @@ class GitRmWorktreeTestCase(unittest.TestCase):
 
     def add_submodule(self, parent, source, name):
         """Commit a local submodule to its parent."""
-        self.git(parent, "submodule", "add", str(source), name)
+        self.git(parent, "submodule", "add", ext_url(source), name)
         self.git(parent, "commit", "-am", f"Add {name}")
 
     def create_populated_submodule(self, name="module", nested=False, embedded=False):
         """Return a populated worktree module whose initial commit is published."""
-        source = self.root / "module-source"
+        source = self.module_source
         self.git(self.root, "init", "--initial-branch=master", str(source))
         (source / "content").write_text("original\n", encoding="utf-8")
         self.git(source, "add", "content")
@@ -165,7 +172,7 @@ class GitRmWorktreeTestCase(unittest.TestCase):
         self.git(self.main, "push", "origin", "master")
         self.create_worktree()
         if embedded:
-            self.git(self.worktree, "clone", str(source), name)
+            self.git(self.worktree, "clone", ext_url(source), name)
         else:
             self.git(self.worktree, "submodule", "update", "--init", "--recursive")
         return self.worktree / name
