@@ -1,7 +1,7 @@
 #!/bin/bash
 # Exit nonzero if removing this submodule repository could lose local work.
 # gitrmworktree runs it in each populated module through git submodule foreach,
-# and with GIT_DIR set for each other repository in its modules directory.
+# and with GIT_DIR set for each retained repository.
 # displaypath names the module in messages.
 
 set -euo pipefail
@@ -60,7 +60,7 @@ ref_links=
 unpushed=
 stash_symbolic_status=0
 git symbolic-ref --quiet refs/stash >/dev/null || stash_symbolic_status=$?
-stash_refs=$(git for-each-ref --format="%(refname)" refs/stash 2>&1) &&
+if stash_refs=$(git for-each-ref --format="%(refname)" refs/stash 2>&1) &&
 	test -z "$stash_refs" &&
 	test "$stash_symbolic_status" -eq 1 &&
 	# rev-list --all silently skips ref directories it cannot read; find
@@ -70,8 +70,15 @@ stash_refs=$(git for-each-ref --format="%(refname)" refs/stash 2>&1) &&
 	refs_dir=$(git rev-parse --git-path refs) &&
 	ref_links=$(find "$refs_dir" -type l -print) &&
 	test -z "$ref_links" &&
-	check_commits &&
+	check_commits; then
+	if [[ ${1-} == --print-modules-dir ]]; then
+		# Keep a symlink at the modules root visible to the caller.
+		modules_dir=$(git rev-parse --git-path modules)
+		[[ $modules_dir == /* ]] || modules_dir=$PWD/$modules_dir
+		printf '%s\0' "$modules_dir"
+	fi
 	exit 0
+fi
 
 test -z "$stash_refs" || printf "%s\n" "$stash_refs" >&2
 test -z "$ref_links" || printf "%s\n" "$ref_links" >&2

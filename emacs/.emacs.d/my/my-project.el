@@ -121,8 +121,8 @@ Ask for confirmation first.  gitrmworktree also deletes the worktree's
 branch locally and, when configured, on its external remote.  By default,
 it requires a clean linked worktree with local and selected remote branches
 merged into master.  It honors locks and protects private commits and
-stashes in populated submodules and in repositories the worktree's modules
-directory keeps after a submodule is deinitialized or removed.
+stashes in populated submodules and in repositories retained after
+deinitialization or removal, including those inside embedded submodules.
 For commits outside a submodule's remote-tracking branches, it asks the
 module's remotes, except local paths, for tags.  Any of those commits
 that these tags do not reach blocks removal.

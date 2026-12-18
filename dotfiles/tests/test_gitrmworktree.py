@@ -422,6 +422,32 @@ class GitRmWorktreeRemovalTest(GitRmWorktreeTestCase):
         )
 
 
+class GitRmWorktreeEmbeddedSubmoduleTest(GitRmWorktreeTestCase):
+    """An embedded parent keeps nested repositories inside its checkout."""
+
+    def test_refuses_symlinked_modules_directory(self):
+        """Only the second populated module's root exposes the symlink."""
+        module = self.create_populated_submodule(nested=True, embedded=True)
+        self.git(module, "clone", str(self.root / "module-source"), "deps/inner")
+        target = self.root / "target"
+        target.mkdir()
+        link = module / "deps/inner/.git/modules"
+        link.symlink_to(target)
+        self.assert_inspection_refusal(self.remove_worktree(), link)
+        self.assertEqual(link.readlink(), target)
+
+    def test_preserves_deinitialized_nested_stash(self):
+        """Allow removal only after the nested stash is cleared."""
+        module = self.create_populated_submodule(nested=True, embedded=True)
+        self.git(module, "submodule", "update", "--init")
+        stash = self.stash_module_work(module / "deps/inner")
+        self.git(module, "submodule", "deinit", "deps/inner")
+        git_dir = module / ".git/modules/deps/inner"
+        self.assert_retained_ref(git_dir, "refs/stash", stash)
+        self.git(git_dir, "--work-tree=.", "stash", "clear")
+        self.assert_local_removal(self.remove_worktree())
+
+
 class GitRmWorktreeSubmoduleStashTest(GitRmWorktreeTestCase):
     """Keep submodule stashes, including ones rev-list --all cannot see."""
 

@@ -121,11 +121,12 @@ tramp treesit which-key
   project's worktree with `gitrmworktree`, which also deletes the branch
   locally and, when configured, on its external remote. Default removal requires
   a linked worktree root on a branch merged into local `master`. Uncommitted
-  changes, locks, and populated submodules with private commits or stashes block
-  removal, as do such commits or stashes in repositories that the worktree's
-  modules directory keeps after a submodule is deinitialized or removed, nested
-  ones included. Unreadable, symlinked, or stray non-directory entries there
-  also block removal. Ignored files are still removed.
+  changes and locks block removal, as do private commits or stashes in populated
+  submodules and in repositories retained after deinitialization or removal.
+  The check covers the worktree's modules directory and those of populated
+  submodules, including embedded ones with their own `.git` directories.
+  Unreadable, symlinked, or stray non-directory entries there also block
+  removal. Ignored files are still removed.
   If a submodule has commits outside its remote-tracking branches,
   `gitrmworktree` asks that submodule's remotes, except local paths, for tags.
   Removal stops if any of those commits is not reachable from them.
