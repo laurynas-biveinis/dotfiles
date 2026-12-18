@@ -886,8 +886,9 @@ replies:
 1. Dedup them per **Unified dedup** (above) — against the full raw-findings
    corpus, then within this batch.
 1. Write the survivors with
-   `draft-write <prefix> <round+1> --batch <P>...` (run only
-   if any survive), which assigns `R<round+1>-<NNN>` IDs.
+   `draft-write <prefix> <round+1> --batch <P>...` to a new
+   `/tmp/inspect-changes-<topic>-draft-<round+1>.jsonl` (run only if any
+   survive), which assigns `R<round+1>-<NNN>` IDs.
 
 For each reply the script reports `invalid`, nothing is written; add the finding
 to the retry set. After the batch is fully processed, if the retry set
@@ -1233,18 +1234,10 @@ subsection and will note the omission in the Summary. Do not abort the review.
 
 Once every not-yet-analyzed finding in the batch has either a valid
 reply or has exhausted its retry budget, process the proposed new
-findings from the valid replies:
-
-1. Collect the `proposed_findings` with
-   `proposals <prefix> <round+1> <reply>...` over all valid replies
-   in the batch that report proposals, including any re-spawn replies produced by
-   deferral or alongside loops (per the experiment-request handling below).
-1. Dedup them per **Unified dedup** (above) — against the full
-   raw-findings corpus, then within this batch.
-1. Write the survivors with
-   `draft-write <prefix> <round+1> --batch <P>...` to a new
-   `/tmp/inspect-changes-<topic>-draft-<round+1>.jsonl` (run only if any
-   survive), which assigns `R<round+1>-<NNN>` IDs.
+findings with Phase 2's `proposals`, dedup and `draft-write` steps, over all
+valid replies in the batch that report proposals, including any re-spawn
+replies produced by deferral or alongside loops (per the experiment-request
+handling below).
 
 **Loop-back trigger.** If a new draft was created, re-enter Phase 2 to
 verify it — verification runs to convergence as usual, possibly opening

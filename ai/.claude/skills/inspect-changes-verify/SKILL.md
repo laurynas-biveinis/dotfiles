@@ -32,9 +32,7 @@ Your invocation prompt supplies, for the single finding you must verify:
 
 - The finding **ID** and the path of the current draft file (JSON Lines, one
   finding per line) holding its finding.
-- The **scope** as a Git command to run (e.g. `git diff --staged`, `git diff`,
-  `git show HEAD`, or a user-specified range as the endpoint diff
-  `git diff A..B`). Run it to see the reviewed change.
+- The **scope** as a Git command to run. Run it to see the reviewed change.
 - The **pre-image baseline** to re-derive provenance against, if supplied.
 - Paths of **existing prior drafts**. Use the
   [shared prior-draft guidance](../inspect-changes/references/prior-drafts.md)

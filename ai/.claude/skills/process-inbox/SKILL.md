@@ -452,6 +452,11 @@ part of the move. (The
 single-action path has no project to refile into, so only the in-place case
 arises there.)
 
+**Active-counterpart offer:** when an incubated match is kept incubating, offer
+to instead treat the action as new via step 4, recording a body note (via
+`org-edit-body`) on the incubated match that an active counterpart now exists,
+citing the new item's returned `org-id://` URI.
+
 A **single action** is not a project, but first confirm it is not already
 tracked — the same duplicate search the **Existing project** path runs, without
 a project to refile matches into. Search for the described action via
@@ -468,9 +473,7 @@ ask which, if any, is the same action), then act by outcome:
   someday/maybe item** (the user decides the target shape and home; the
   **Parked-entry check** covers its state step), or keep it incubating —
   disclosing that it then stays off every active view until promoted, and
-  offering to instead treat the action as new via step 4, recording a body note
-  (via `org-edit-body`) on the incubated match that an active counterpart now
-  exists, citing the new item's returned `org-id://` URI — then go to Close.
+  making the **Active-counterpart offer** — then go to Close.
 - **Otherwise** (no open match, or the user accepts none) — carry the action to
   step 4.
 
@@ -515,10 +518,8 @@ Capture the desired **outcome**, then:
     project; for a local-tag-only match the container refile is inapplicable and
     Promoting's step-2 tag fixup is the activation; the Parked-entry check
     covers its state step), or keep it incubating — disclosing that the project
-    is then left without the described action on any active view, and offering
-    to instead treat the action as new via step 4, recording a body note (via
-    `org-edit-body`) on the incubated match that an active counterpart now
-    exists, citing the new item's returned `org-id://` URI — then go to Close.
+    is then left without the described action on any active view, and making
+    the **Active-counterpart offer** — then go to Close.
   - If one or more open matching entries are found outside the project subtree
     with no `project`-tagged ancestor (truly standalone): if more than one, show
     the list and ask which one is the already-tracked action before proceeding.
@@ -529,10 +530,8 @@ Capture the desired **outcome**, then:
     `gtd`'s **Promoting a someday/maybe item** with the project as its active
     home (the Parked-entry check covers its state step), or keep it incubating
     in place — disclosing that the project is then left without the described
-    action on any active view, and offering to instead treat the action as new
-    via step 4, recording a body note (via `org-edit-body`) on the incubated
-    match that an active counterpart now exists, citing the new item's returned
-    `org-id://` URI — then go to Close.
+    action on any active view, and making the **Active-counterpart offer** —
+    then go to Close.
   - If open matching entries are found under a different project's subtree: if
     matches span more than one owning project, show all (owning project, entry)
     pairs and ask the user which to handle first (or that none is the described
@@ -552,10 +551,8 @@ Capture the desired **outcome**, then:
     it in place (go to Close; for an active match the action is already
     tracked, while for an incubated match this means keeping it incubating — off
     every active view until promoted or the someday/maybe review — leaving the
-    target project without the described action; offer to instead treat the
-    action as new and pass it to step 4, recording a body note (via
-    `org-edit-body`) on the incubated match that an active counterpart now
-    exists, citing the new item's returned `org-id://` URI). If the user
+    target project without the described action; make the
+    **Active-counterpart offer**). If the user
     indicates none of the entries is the described action, treat the action as
     new and pass it to step 4.
   - **Otherwise** (no remaining open match the user accepts as the described

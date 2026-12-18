@@ -33,9 +33,7 @@ Your invocation prompt supplies, for the single finding you must analyze:
 
 - The finding **ID** and the path of a JSON file holding only its **verdict** —
   the refined content from verification, not the original draft.
-- The **scope** as a Git command to run (e.g. `git diff --staged`, `git diff`,
-  `git show HEAD`, or a user-specified range as the endpoint diff
-  `git diff A..B`). Run it to see the reviewed change.
+- The **scope** as a Git command to run. Run it to see the reviewed change.
 - The **pre-image baseline** to classify any proposed finding against, if
   supplied — distinct from the placement `REV` below. The finding
   under analysis arrives with the verdict's `final_severity`,
