@@ -126,6 +126,8 @@ directory keeps after a submodule is deinitialized or removed.
 For commits outside a submodule's remote-tracking branches, it asks the
 module's remotes, except local paths, for tags.  Any of those commits
 that these tags do not reach blocks removal.
+Per-worktree refs (refs/worktree/, refs/bisect/, refs/rewritten/) also
+block removal.
 The prefix argument FORCE passes --force, bypassing every script safety
 check and skipping pull/fetch.  This can discard local and remote work.
 Forced detached removal skips branch deletion.  Git operation failures

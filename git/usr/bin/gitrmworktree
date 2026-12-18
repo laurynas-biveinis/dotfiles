@@ -181,6 +181,16 @@ check_retained_modules() {
 }
 
 if [ $FORCE -ne 1 ]; then
+	# Git can warn about an unreadable ref and still exit successfully.
+	# GIT_REF_PARANOIA=0 would skip the ref without a warning.
+	if ! WORKTREE_REFS=$(GIT_REF_PARANOIA=1 git for-each-ref --format='%(refname)' \
+		refs/worktree/ refs/bisect/ refs/rewritten/ 2>&1) ||
+		[ -n "$WORKTREE_REFS" ]; then
+		>&2 printf 'Cannot safely remove %s. Check per-worktree refs.\n%s\n' "$WORKTREE_DIR" "$WORKTREE_REFS"
+		popd || exit 1
+		exit 2
+	fi
+
 	# --path-format=absolute would resolve a symlink at the modules root.
 	MODULES_DIR=$(git rev-parse --git-path modules)
 	readonly MODULES_DIR

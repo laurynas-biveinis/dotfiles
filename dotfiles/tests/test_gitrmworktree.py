@@ -11,6 +11,8 @@ from gitrmworktree_test_utils import SCRIPT, GitRmWorktreeTestCase
 class GitRmWorktreeTest(GitRmWorktreeTestCase):
     """Validate the target and local-work policy before removing anything."""
 
+    REF_REFUSAL = "Cannot safely remove worktree. Check per-worktree refs."
+
     def test_refuses_hidden_untracked_files(self):
         """The default guard includes untracked files hidden by Git configuration."""
         self.create_worktree()
@@ -51,6 +53,41 @@ class GitRmWorktreeTest(GitRmWorktreeTestCase):
                     self.git(self.remote, "rev-parse", "refs/heads/topic"), commit
                 )
                 self.git(self.worktree, "add", "tracked")
+
+    def test_preserves_per_worktree_refs_unless_forced(self):
+        """A merged branch can still have private worktree refs."""
+        self.create_worktree()
+        private = self.git(
+            self.worktree, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "Private"
+        )
+        refs = ("refs/worktree/keep", "refs/bisect/bad", "refs/rewritten/label")
+        for ref in refs:
+            self.git(self.worktree, "update-ref", ref, private)
+        result = self.remove_worktree()
+        self.assert_refusal(result, self.REF_REFUSAL)
+        for ref in refs:
+            self.assertIn(ref, result.stderr.splitlines())
+            self.assertEqual(self.git(self.worktree, "rev-parse", ref), private)
+        self.assert_local_removal(self.remove_worktree("--force"))
+
+    @unittest.skipIf(os.geteuid() == 0, "root can read mode 000 files")
+    def test_refuses_unreadable_per_worktree_ref(self):
+        """Git can warn about a ref but omit it from a successful listing."""
+        commit = self.create_worktree()
+        ref = "refs/worktree/keep"
+        self.git(self.worktree, "update-ref", ref, commit)
+        path = Path(self.git(self.worktree, "rev-parse", "--absolute-git-dir")) / ref
+        path.chmod(0)
+        with self.assertRaises(PermissionError):
+            path.read_bytes()
+        for env in ({}, {"GIT_REF_PARANOIA": "0"}):
+            with self.subTest(**env):
+                self.env.update(env)
+                result = self.remove_worktree()
+                self.assert_refusal(result, self.REF_REFUSAL)
+                self.assertIn(ref, result.stderr)
+        path.chmod(0o644)
+        self.assertEqual(self.git(self.worktree, "rev-parse", ref), commit)
 
     def test_force_discards_dirty_files_and_unmerged_local_commit(self):
         """An explicit --force still permits discarding local work."""

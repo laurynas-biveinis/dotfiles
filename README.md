@@ -129,6 +129,8 @@ tramp treesit which-key
   If a submodule has commits outside its remote-tracking branches,
   `gitrmworktree` asks that submodule's remotes, except local paths, for tags.
   Removal stops if any of those commits is not reachable from them.
+  Per-worktree refs (`refs/worktree/`, `refs/bisect/`, `refs/rewritten/`) also
+  block removal.
   A prefix argument passes `--force`, bypassing every script safety check and
   skipping pull/fetch. This can discard local and remote work. Forced detached
   removal skips branch deletion. Git operation failures are still reported;
