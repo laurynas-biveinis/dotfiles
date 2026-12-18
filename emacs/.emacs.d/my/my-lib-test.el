@@ -331,13 +331,17 @@ top-level and so archivable.  The \"Decoy\" entry ahead of the order task is
 what the fold probe and the drift tests aim at.  Hoisted so each fixture spells
 out only the lines it exists to exercise.")
 
-(defconst dotfiles--lib-test-order-file-org
+(defconst dotfiles--lib-test-order-file-org-task
   (concat dotfiles--lib-test-order-file-org-decoys "\
 ** TODO Iš teststore 2026-08-17 12345 užsakymo :@waitingfor:
 SCHEDULED: <2026-08-15 Sat>
 [[mu4e:msgid:old@example.com][Old]]
-** TODO After
 ")
+  "`dotfiles--lib-test-order-file-org' through the order task's body.
+Fixtures that differ only below the task build on it.")
+
+(defconst dotfiles--lib-test-order-file-org
+  (concat dotfiles--lib-test-order-file-org-task "** TODO After\n")
   "Org text for the store order-task tests.
 Both `dotfiles--store-file-order-email' and `dotfiles--mu4e-complete-order-task'
 build their fixture from it.  The planning line carries a stale earlier
@@ -472,10 +476,7 @@ title-shape anchor exists for, and the only rival in any fixture that the store
 name alone does not already reject, so it is what pins that anchor.")
 
 (defconst dotfiles--lib-test-order-file-org-linked
-  (concat dotfiles--lib-test-order-file-org-decoys "\
-** TODO Iš teststore 2026-08-17 12345 užsakymo :@waitingfor:
-SCHEDULED: <2026-08-15 Sat>
-[[mu4e:msgid:old@example.com][Old]]
+  (concat dotfiles--lib-test-order-file-org-task "\
 [[mu4e:msgid:new@example.com][Already filed]]
 ** TODO After
 ")
@@ -1350,7 +1351,8 @@ With WIDEN non-nil, paste outside any existing restriction.  Return its start."
 (defmacro dotfiles--lib-test-with-archive-transaction
     (archive-text &rest body)
   "Run BODY with a source task and archive buffer containing ARCHIVE-TEXT.
-Bind `source-buffer', `archive', `archive-initial', `invocation' and `task'."
+Bind `source-buffer', `archive', `archive-initial', `invocation', `task' and
+`source-initial', the source text before BODY."
   (declare (indent 1) (debug (form body)))
   `(dotfiles--lib-test-with-order-org-file
        (dotfiles--lib-test-order-file-org nil nil)
@@ -1359,7 +1361,10 @@ Bind `source-buffer', `archive', `archive-initial', `invocation' and `task'."
             (archive-initial ,archive-text)
             (invocation (make-symbol "archive-transaction-test"))
             (task (with-current-buffer source-buffer
-                    (dotfiles--store-find-order-task "teststore" "12345"))))
+                    (dotfiles--store-find-order-task "teststore" "12345")))
+            (source-initial (with-current-buffer source-buffer
+                              (buffer-string))))
+       (ignore source-initial)
        (when archive-initial
          (with-current-buffer (find-file-noselect archive)
            (insert archive-initial)))
@@ -1490,6 +1495,30 @@ Increment the integer in SAVE-COUNT for every source save."
            (insert edit)))
        nil t))))
 
+(defun dotfiles--lib-test-should-cut-with-source-save-edit
+    (source-buffer archive task invocation hook edit saved)
+  "Cut TASK while buffer-local HOOK inserts EDIT once in SOURCE-BUFFER.
+Assert the buffer keeps EDIT, and the file has it if and only if SAVED."
+  (dotfiles--lib-test-add-once-source-save-edit source-buffer hook edit)
+  (dotfiles--lib-test-run-successful-cut-transaction
+   source-buffer archive task invocation)
+  (with-current-buffer source-buffer
+    (should (string-prefix-p edit (buffer-string)))
+    (should (eq (buffer-modified-p) (not saved))))
+  (with-temp-buffer
+    (insert-file-contents (buffer-file-name source-buffer))
+    (should (eq (string-prefix-p edit (buffer-string)) saved))))
+
+(defun dotfiles--lib-test-should-have-archive-texts
+    (archive live-text disk-text modified)
+  "Assert ARCHIVE has LIVE-TEXT, DISK-TEXT and MODIFIED state."
+  (with-current-buffer (find-buffer-visiting archive)
+    (should (equal (buffer-string) live-text))
+    (should (eq (buffer-modified-p) modified)))
+  (with-temp-buffer
+    (insert-file-contents archive)
+    (should (equal (buffer-string) disk-text))))
+
 (defun dotfiles--lib-test-should-preserve-independent-finalize-save
     (source-buffer archive task invocation archive-initial)
   "Assert an outside finalize-hook edit survives a later abort."
@@ -1503,12 +1532,7 @@ Increment the integer in SAVE-COUNT for every source save."
              (save-buffer)))))
     (dotfiles--lib-test-run-failing-paste-transaction
      source-buffer archive task invocation 'user-error)
-    (with-current-buffer (find-buffer-visiting archive)
-      (should (equal (buffer-string) expected))
-      (should-not (buffer-modified-p)))
-    (with-temp-buffer
-      (insert-file-contents archive)
-      (should (equal (buffer-string) expected)))))
+    (dotfiles--lib-test-should-have-archive-texts archive expected expected nil)))
 
 (defun dotfiles--lib-test-should-preserve-unsaved-archive-edit
     (archive edit initial)
@@ -1534,16 +1558,6 @@ Increment the integer in SAVE-COUNT for every source save."
      (lambda () (user-error "abort after finalization")))
     (with-current-buffer (find-buffer-visiting archive)
       (should (equal (buffer-string) archive-initial)))))
-
-(defun dotfiles--lib-test-should-have-archive-texts
-    (archive live-text disk-text modified)
-  "Assert ARCHIVE has LIVE-TEXT, DISK-TEXT and MODIFIED state."
-  (with-current-buffer (find-buffer-visiting archive)
-    (should (equal (buffer-string) live-text))
-    (should (eq (buffer-modified-p) modified)))
-  (with-temp-buffer
-    (insert-file-contents archive)
-    (should (equal (buffer-string) disk-text))))
 
 (defun dotfiles--lib-test-prepare-dirty-archive (archive disk-text edit)
   "Save DISK-TEXT to ARCHIVE, append unsaved EDIT, and return its live text."
@@ -1763,16 +1777,15 @@ Increment the integer in SAVE-COUNT for every source save."
 (ert-deftest dotfiles--store-archive-transaction-restores-cut-after-kill-test
     ()
   (dotfiles--lib-test-with-archive-transaction nil
-    (let ((source-initial (with-current-buffer source-buffer (buffer-string))))
-      (dotfiles--lib-test-run-failing-archive-transaction
-       source-buffer archive task invocation
-       (lambda ()
-         (dotfiles--lib-test-copy-and-cut-archive archive task invocation t))
-       'user-error)
-      (with-current-buffer source-buffer
-        (should (equal (buffer-string) source-initial)))
-      (should-not (find-buffer-visiting archive))
-      (should-not (file-exists-p archive)))))
+    (dotfiles--lib-test-run-failing-archive-transaction
+     source-buffer archive task invocation
+     (lambda ()
+       (dotfiles--lib-test-copy-and-cut-archive archive task invocation t))
+     'user-error)
+    (with-current-buffer source-buffer
+      (should (equal (buffer-string) source-initial)))
+    (should-not (find-buffer-visiting archive))
+    (should-not (file-exists-p archive))))
 
 (ert-deftest
     dotfiles--store-archive-transaction-preserves-unrelated-destination-edit-test
@@ -1940,32 +1953,16 @@ Increment the integer in SAVE-COUNT for every source save."
     dotfiles--store-archive-transaction-preserves-source-after-save-edit-test
     ()
   (dotfiles--lib-test-with-archive-transaction "* Existing\n"
-    (let ((hook-edit "Unsaved source after-save edit.\n"))
-      (dotfiles--lib-test-add-once-source-save-edit
-       source-buffer 'after-save-hook hook-edit)
-      (dotfiles--lib-test-run-successful-cut-transaction
-       source-buffer archive task invocation)
-      (with-current-buffer source-buffer
-        (should (string-prefix-p hook-edit (buffer-string)))
-        (should (buffer-modified-p)))
-      (with-temp-buffer
-        (insert-file-contents (buffer-file-name source-buffer))
-        (should-not (string-prefix-p hook-edit (buffer-string)))))))
+    (dotfiles--lib-test-should-cut-with-source-save-edit
+     source-buffer archive task invocation
+     'after-save-hook "Unsaved source after-save edit.\n" nil)))
 
 (ert-deftest
     dotfiles--store-archive-transaction-accepts-source-before-save-edit-test ()
   (dotfiles--lib-test-with-archive-transaction "* Existing\n"
-    (let ((hook-edit "Saved by source hook.\n"))
-      (dotfiles--lib-test-add-once-source-save-edit
-       source-buffer 'before-save-hook hook-edit)
-      (dotfiles--lib-test-run-successful-cut-transaction
-       source-buffer archive task invocation)
-      (with-current-buffer source-buffer
-        (should (string-prefix-p hook-edit (buffer-string)))
-        (should-not (buffer-modified-p)))
-      (with-temp-buffer
-        (insert-file-contents (buffer-file-name source-buffer))
-        (should (string-prefix-p hook-edit (buffer-string)))))))
+    (dotfiles--lib-test-should-cut-with-source-save-edit
+     source-buffer archive task invocation
+     'before-save-hook "Saved by source hook.\n" t)))
 
 (ert-deftest
     dotfiles--store-archive-transaction-preserves-rollback-after-save-dirty-test
@@ -2022,25 +2019,24 @@ Increment the integer in SAVE-COUNT for every source save."
     dotfiles--store-archive-transaction-rolls-back-pre-finalize-error-test ()
   (dotfiles--lib-test-with-archive-transaction
       "* Existing\nUnsaved note.\n"
-    (let ((source-initial (with-current-buffer source-buffer (buffer-string))))
-      (dotfiles--lib-test-run-failing-archive-transaction
-       source-buffer archive task invocation
-       (lambda ()
-         (with-current-buffer (find-buffer-visiting archive)
-           (goto-char (point-max))
-           (insert (with-current-buffer source-buffer
-                     (dotfiles--store-order-subtree task))))
-         (user-error "failed before finalization"))
-       'user-error)
-      (dotfiles--lib-test-should-restore-live-transaction-state
-       source-buffer source-initial archive archive-initial)
-      (set-marker task nil)
-      (setq task
-            (with-current-buffer source-buffer
-              (dotfiles--store-find-order-task "teststore" "12345")))
-      (dotfiles--lib-test-run-successful-cut-transaction
-       source-buffer archive task invocation)
-      (dotfiles--lib-test-should-archive-contain-one-order archive))))
+    (dotfiles--lib-test-run-failing-archive-transaction
+     source-buffer archive task invocation
+     (lambda ()
+       (with-current-buffer (find-buffer-visiting archive)
+         (goto-char (point-max))
+         (insert (with-current-buffer source-buffer
+                   (dotfiles--store-order-subtree task))))
+       (user-error "failed before finalization"))
+     'user-error)
+    (dotfiles--lib-test-should-restore-live-transaction-state
+     source-buffer source-initial archive archive-initial)
+    (set-marker task nil)
+    (setq task
+          (with-current-buffer source-buffer
+            (dotfiles--store-find-order-task "teststore" "12345")))
+    (dotfiles--lib-test-run-successful-cut-transaction
+     source-buffer archive task invocation)
+    (dotfiles--lib-test-should-archive-contain-one-order archive)))
 
 (ert-deftest
     dotfiles--store-archive-transaction-removes-finalize-save-copy-test ()
@@ -2215,8 +2211,7 @@ Increment the integer in SAVE-COUNT for every source save."
 (ert-deftest
     dotfiles--store-archive-transaction-compensates-source-save-error-test ()
   (dotfiles--lib-test-with-archive-transaction nil
-    (let ((source-initial (with-current-buffer source-buffer (buffer-string)))
-          (real-save (symbol-function 'save-buffer))
+    (let ((real-save (symbol-function 'save-buffer))
           (source-save-count (list 0)))
       (cl-letf (((symbol-function 'save-buffer)
                  (dotfiles--lib-test-make-first-source-save-fail
@@ -2288,8 +2283,7 @@ Increment the integer in SAVE-COUNT for every source save."
     dotfiles--store-archive-transaction-removes-copy-after-write-then-signal-test
     ()
   (dotfiles--lib-test-with-archive-transaction nil
-    (let ((source-initial (with-current-buffer source-buffer (buffer-string)))
-          (org-archive-finalize-hook
+    (let ((org-archive-finalize-hook
            (list (dotfiles--lib-test-make-write-then-signal-hook archive))))
       (with-current-buffer source-buffer
         (should-error
@@ -2305,29 +2299,27 @@ Increment the integer in SAVE-COUNT for every source save."
 (ert-deftest
     dotfiles--store-archive-transaction-rejects-unwritten-source-cut-test ()
   (dotfiles--lib-test-with-archive-transaction nil
-    (let ((source-initial (with-current-buffer source-buffer (buffer-string))))
-      (with-current-buffer source-buffer
-        (add-hook 'write-contents-functions (lambda () t) nil t)
-        (should-error
-         (dotfiles--store-archive-transaction
-          archive task invocation
-         (lambda ()
-            (dotfiles--lib-test-copy-and-cut-archive
-             archive task invocation nil)))
-         :type 'user-error))
-      (with-current-buffer source-buffer
-        (should (equal (buffer-string) source-initial))
-        (should (buffer-modified-p)))
-      (with-temp-buffer
-        (insert-file-contents (buffer-file-name source-buffer))
-        (should (equal (buffer-string) source-initial)))
-      (should-not (file-exists-p archive)))))
+    (with-current-buffer source-buffer
+      (add-hook 'write-contents-functions (lambda () t) nil t)
+      (should-error
+       (dotfiles--store-archive-transaction
+        archive task invocation
+        (lambda ()
+          (dotfiles--lib-test-copy-and-cut-archive
+           archive task invocation nil)))
+       :type 'user-error))
+    (with-current-buffer source-buffer
+      (should (equal (buffer-string) source-initial))
+      (should (buffer-modified-p)))
+    (with-temp-buffer
+      (insert-file-contents (buffer-file-name source-buffer))
+      (should (equal (buffer-string) source-initial)))
+    (should-not (file-exists-p archive))))
 
 (ert-deftest
     dotfiles--store-archive-transaction-rejects-corrupt-source-cut-test ()
   (dotfiles--lib-test-with-archive-transaction nil
-    (let ((source-initial (with-current-buffer source-buffer (buffer-string)))
-          wrong-write-done)
+    (let (wrong-write-done)
       (with-current-buffer source-buffer
         (add-hook
          'write-contents-functions
@@ -2349,8 +2341,7 @@ Increment the integer in SAVE-COUNT for every source save."
     dotfiles--store-archive-transaction-keeps-copy-after-corrupt-source-rollback-test
     ()
   (dotfiles--lib-test-with-archive-transaction nil
-    (let ((source-initial (with-current-buffer source-buffer (buffer-string)))
-          (task-text (with-current-buffer source-buffer
+    (let ((task-text (with-current-buffer source-buffer
                        (dotfiles--store-order-subtree task)))
           (real-save (symbol-function 'save-buffer))
           first-source-save)
@@ -2412,8 +2403,7 @@ Increment the integer in SAVE-COUNT for every source save."
 (ert-deftest
     dotfiles--store-archive-transaction-rechecks-copy-after-source-save-test ()
   (dotfiles--lib-test-with-archive-transaction nil
-    (let ((source-initial (with-current-buffer source-buffer (buffer-string)))
-          invalidated)
+    (let (invalidated)
       (with-current-buffer source-buffer
         (add-hook
          'before-save-hook
@@ -2605,8 +2595,7 @@ Increment the integer in SAVE-COUNT for every source save."
     dotfiles--store-archive-transaction-restores-source-before-archive-probe-test
     ()
   (dotfiles--lib-test-with-archive-transaction nil
-    (let ((source-initial (with-current-buffer source-buffer (buffer-string)))
-          (real-save (symbol-function 'save-buffer))
+    (let ((real-save (symbol-function 'save-buffer))
           (real-file-text (symbol-function 'dotfiles--store-file-text))
           (source-save-count (list 0)))
       (cl-letf (((symbol-function 'save-buffer)
@@ -2631,8 +2620,7 @@ Increment the integer in SAVE-COUNT for every source save."
     dotfiles--store-archive-transaction-keeps-destination-after-dirty-source-rollback-error-test
     ()
   (dotfiles--lib-test-with-archive-transaction nil
-    (let ((source-initial (with-current-buffer source-buffer (buffer-string)))
-          (disk-initial "* Orders\n"))
+    (let ((disk-initial "* Orders\n"))
       (dotfiles--store-write-file-bytes file disk-initial)
       (with-current-buffer source-buffer
         (set-visited-file-modtime)
@@ -2726,14 +2714,8 @@ Increment the integer in SAVE-COUNT for every source save."
 
 (ert-deftest
     dotfiles--store-archive-transaction-removes-new-file-scaffolding-test ()
-  (dotfiles--lib-test-with-order-org-file
-      (dotfiles--lib-test-order-file-org nil nil)
-    (let* ((source-buffer (find-file-noselect file))
-           (archive (concat file "_archive"))
-           (invocation (make-symbol "real-archive-transaction-test"))
-           (task (with-current-buffer source-buffer
-                   (dotfiles--store-find-order-task "teststore" "12345")))
-           (fail-first t)
+  (dotfiles--lib-test-with-archive-transaction nil
+    (let* ((fail-first t)
            (org-archive-location (concat archive "::* Archive"))
            (org-archive-subtree-save-file-p nil)
            (org-archive-hook
@@ -2743,32 +2725,30 @@ Increment the integer in SAVE-COUNT for every source save."
                           (eq invocation
                               dotfiles--org-archive-invocation-token))
                  (user-error "abort the first real archive"))))))
-      (unwind-protect
-          (with-current-buffer source-buffer
-            (goto-char task)
-            (should-error
-             (dotfiles--store-archive-transaction
-              archive task invocation
-              (lambda ()
-                (let ((dotfiles--org-archive-requested-token invocation))
-                  (org-archive-subtree))))
-             :type 'user-error)
-            (should-not (find-buffer-visiting archive))
-            (should-not (file-exists-p archive))
-            (setq fail-first nil)
-            (goto-char task)
-            (dotfiles--store-archive-transaction
-             archive task invocation
-             (lambda ()
-               (let ((dotfiles--org-archive-requested-token invocation))
-                 (org-archive-subtree))))
-            (with-current-buffer (find-buffer-visiting archive)
-              (save-restriction
-                (widen)
-                (should (= (how-many "Archived entries from file") 1))
-                (should (= (how-many "^\\* Archive$") 1))
-                (should (= (how-many "Iš teststore .*12345 užsakymo") 1)))))
-        (set-marker task nil)))))
+      (with-current-buffer source-buffer
+        (goto-char task)
+        (should-error
+         (dotfiles--store-archive-transaction
+          archive task invocation
+          (lambda ()
+            (let ((dotfiles--org-archive-requested-token invocation))
+              (org-archive-subtree))))
+         :type 'user-error)
+        (should-not (find-buffer-visiting archive))
+        (should-not (file-exists-p archive))
+        (setq fail-first nil)
+        (goto-char task)
+        (dotfiles--store-archive-transaction
+         archive task invocation
+         (lambda ()
+           (let ((dotfiles--org-archive-requested-token invocation))
+             (org-archive-subtree))))
+        (with-current-buffer (find-buffer-visiting archive)
+          (save-restriction
+            (widen)
+            (should (= (how-many "Archived entries from file") 1))
+            (should (= (how-many "^\\* Archive$") 1))
+            (should (= (how-many "Iš teststore .*12345 užsakymo") 1))))))))
 
 (defconst dotfiles--lib-test-complete-order-done-result
   `(:completed ,dotfiles--lib-test-order-task-heading
