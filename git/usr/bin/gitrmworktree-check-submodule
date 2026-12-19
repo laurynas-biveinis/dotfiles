@@ -31,6 +31,26 @@ all_urls_external() {
 	done <<<"$fetch_url"$'\n'"$push_urls"
 }
 
+check_reflogs() {
+	local logs_dir worktrees_dir entry
+	# The logs suffix preserves any trailing newlines in the module name.
+	logs_dir=$(git_path logs) || return 1
+	worktrees_dir=${logs_dir%/logs}/worktrees
+	# Linked checkouts keep their own HEAD logs and indexes outside logs/.
+	if [[ -e $worktrees_dir || -L $worktrees_dir ]]; then
+		printf "%s: cannot discard linked worktree metadata in %s\n" "$displaypath" "$worktrees_dir" >&2
+		return 1
+	fi
+	# Git silently skips unreadable reflogs. A repository may have none.
+	[[ -e $logs_dir || -L $logs_dir ]] || return 0
+	find "$logs_dir" -print0 | while IFS= read -r -d '' entry; do
+		[[ ! -L $entry && -r $entry && (-f $entry || -d $entry && -x $entry) ]] || {
+			printf "Cannot safely inspect submodule reflog %s\n" "$entry" >&2
+			return 1
+		}
+	done
+}
+
 first_unpushed() {
 	# Local grafts and replacements can make a private commit look published.
 	# A partial clone would fetch each missing object from its promisor remote.
@@ -104,6 +124,7 @@ if stash_refs=$(git for-each-ref --format="%(refname)" refs/stash 2>&1) &&
 	refs_dir=$(git_path refs) &&
 	ref_links=$(find "$refs_dir" -type l -print) &&
 	test -z "$ref_links" &&
+	check_reflogs &&
 	check_commits; then
 	if [[ ${1-} == --print-modules-dir ]]; then
 		# Keep a symlink at the modules root visible to the caller.
@@ -118,5 +139,5 @@ test -z "$ref_links" || printf "%s\n" "$ref_links" >&2
 test -z "$unpushed" || printf "%s: cannot verify publication of commit %s\n" "$displaypath" "$unpushed" >&2
 test -z "$unpushed" || test -z "$local_remote" ||
 	printf "%s: remote %s has a local path, so remote-tracking branches don't count\n" "$displaypath" "$local_remote" >&2
-printf "%s has unpushed commits, a stash or a ref symlink, or cannot be read\n" "$displaypath" >&2
+printf "%s has unpushed commits, a stash, a ref symlink or a linked worktree, or cannot be read\n" "$displaypath" >&2
 exit 1

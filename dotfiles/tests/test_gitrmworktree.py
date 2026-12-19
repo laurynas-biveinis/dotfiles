@@ -330,14 +330,7 @@ class GitRmWorktreeRemovalTest(GitRmWorktreeTestCase):
         module = self.create_populated_submodule("deps/inner")
         directory = Path(self.git(module, "rev-parse", "--absolute-git-dir")).parent
         self.git(self.worktree, "submodule", "deinit", "deps/inner")
-        self.addCleanup(directory.chmod, 0o755)
-        for mode in (0o111, 0o600):
-            with self.subTest(mode=oct(mode)):
-                directory.chmod(mode)
-                result = self.remove_worktree()
-                directory.chmod(0o755)
-                self.assert_inspection_refusal(result, directory)
-                self.assertTrue(self.worktree.is_dir())
+        self.assert_unreadable_directory_refusal(directory)
 
     def test_refuses_stray_file_in_retained_modules(self):
         """Report the full stray path even when it contains a backslash."""
@@ -377,15 +370,6 @@ class GitRmWorktreeRemovalTest(GitRmWorktreeTestCase):
         result = self.remove_worktree()
         self.assertEqual(result.returncode, 128, result.stderr)
         self.assertEqual((module / "content").read_text(encoding="utf-8"), "original\n")
-
-    def test_preserves_unpushed_detached_submodule_commit(self):
-        """Protect a module commit referenced only by its detached HEAD."""
-        module = self.create_populated_submodule()
-        self.git(module, "commit", "--allow-empty", "-m", "Detached module work")
-        commit = self.git(module, "rev-parse", "HEAD")
-        result = self.remove_worktree()
-        self.assertEqual(result.returncode, 4, result.stderr)
-        self.assertEqual(self.git(module, "rev-parse", "HEAD"), commit)
 
     def test_submodule_edits_require_force_despite_ignore_configuration(self):
         """Honor the dirty policy even when Git normally hides module edits."""

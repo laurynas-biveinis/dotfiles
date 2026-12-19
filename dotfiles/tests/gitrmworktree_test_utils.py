@@ -138,7 +138,8 @@ class GitRmWorktreeTestCase(unittest.TestCase):
         """Assert that a submodule guard refused removal, naming the path."""
         self.assert_refusal(
             result,
-            f"{path} has unpushed commits, a stash or a ref symlink, or cannot be read",
+            f"{path} has unpushed commits, a stash, a ref symlink or a linked worktree,"
+            " or cannot be read",
         )
 
     def assert_remote_refusal(self, result):
@@ -158,8 +159,19 @@ class GitRmWorktreeTestCase(unittest.TestCase):
         )
 
     def assert_inspection_refusal(self, result, path, kind="entry"):
-        """Assert that the retained-module walk refused a path it cannot trust."""
+        """Assert that an inspection walk refused a path it cannot trust."""
         self.assert_refusal(result, f"Cannot safely inspect submodule {kind} {path}")
+
+    def assert_unreadable_directory_refusal(self, directory, kind="entry"):
+        """Check that a walk refuses a directory it cannot list or search."""
+        self.addCleanup(directory.chmod, 0o755)
+        for mode in (0o111, 0o600):
+            with self.subTest(mode=oct(mode)):
+                directory.chmod(mode)
+                result = self.remove_worktree()
+                directory.chmod(0o755)
+                self.assert_inspection_refusal(result, directory, kind)
+                self.assertTrue(self.worktree.is_dir())
 
     def add_submodule(self, parent, source, name):
         """Commit a local submodule to its parent."""

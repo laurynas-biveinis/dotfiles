@@ -126,7 +126,10 @@ tramp treesit which-key
   The check covers the worktree's modules directory and those of populated
   submodules, including embedded ones with their own `.git` directories.
   Unreadable, symlinked, or stray non-directory entries there also block
-  removal. Ignored files are still removed.
+  removal, as do unreadable or symlinked submodule reflogs. A submodule
+  with its own linked worktrees blocks removal even when they are clean,
+  since their indexes and reflogs live in the submodule's Git directory.
+  Ignored files are still removed.
   Submodule commits must be reachable from a remote-tracking branch or
   an advertised branch or tag. Remote-tracking branches don't count if
   any remote has a local path.
