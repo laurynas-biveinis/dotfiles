@@ -11,6 +11,15 @@ set -euo pipefail
 # Otherwise GIT_REF_PARANOIA=0 can hide unreadable refs from rev-list --all.
 export GIT_REF_PARANOIA=1
 
+git_path() {
+	local path
+	path=$(git rev-parse --git-path "$1") || return 1
+	# Foreach runs embedded modules from their checkouts, where Git prints a
+	# relative path. --path-format=absolute would resolve symlinks to refuse.
+	[[ $path == /* ]] || path=$PWD/$path
+	printf '%s' "$path"
+}
+
 all_urls_external() {
 	local fetch_url push_urls url
 	# Fetch uses only the first URL; push falls back to all of them.
@@ -92,14 +101,13 @@ if stash_refs=$(git for-each-ref --format="%(refname)" refs/stash 2>&1) &&
 	# exits nonzero on them instead. Git also follows ref symlinks, which
 	# find does not, and silently drops one whose target it cannot stat,
 	# which macOS find -L also misses, so refuse any.
-	refs_dir=$(git rev-parse --git-path refs) &&
+	refs_dir=$(git_path refs) &&
 	ref_links=$(find "$refs_dir" -type l -print) &&
 	test -z "$ref_links" &&
 	check_commits; then
 	if [[ ${1-} == --print-modules-dir ]]; then
 		# Keep a symlink at the modules root visible to the caller.
-		modules_dir=$(git rev-parse --git-path modules)
-		[[ $modules_dir == /* ]] || modules_dir=$PWD/$modules_dir
+		modules_dir=$(git_path modules)
 		printf '%s\0' "$modules_dir"
 	fi
 	exit 0

@@ -460,7 +460,7 @@ class GitRmWorktreeRemovalTest(GitRmWorktreeTestCase):
 
 
 class GitRmWorktreeEmbeddedSubmoduleTest(GitRmWorktreeTestCase):
-    """An embedded parent keeps nested repositories inside its checkout."""
+    """An embedded module keeps its own and nested repositories in its checkout."""
 
     def test_refuses_symlinked_modules_directory(self):
         """Only the second populated module's root exposes the symlink."""
@@ -472,6 +472,13 @@ class GitRmWorktreeEmbeddedSubmoduleTest(GitRmWorktreeTestCase):
         link.symlink_to(target)
         self.assert_inspection_refusal(self.remove_worktree(), link)
         self.assertEqual(link.readlink(), target)
+
+    def test_reports_full_path_of_symlinked_ref(self):
+        """Foreach runs the check from the module's checkout."""
+        module = self.create_populated_submodule(embedded=True)
+        link = module / ".git/refs/heads/linked"
+        link.symlink_to("master")
+        self.assert_refusal(self.remove_worktree(), str(link))
 
     def test_preserves_deinitialized_nested_stash(self):
         """Allow removal only after the nested stash is cleared."""
