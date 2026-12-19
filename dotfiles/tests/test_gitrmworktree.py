@@ -26,6 +26,14 @@ class GitRmWorktreeTest(GitRmWorktreeTestCase):
             (self.worktree / "new").read_text(encoding="utf-8"), "keep me\n"
         )
 
+    def test_reports_quoted_status_literally(self):
+        """Git's C-quoted status paths reach stderr unchanged."""
+        self.create_worktree()
+        (self.worktree / r"x\cy").write_text("keep me\n", encoding="utf-8")
+        result = self.remove_worktree()
+        self.assertEqual(result.returncode, 4, result.stderr)
+        self.assertIn(r'?? "x\\cy"', result.stderr.splitlines())
+
     def test_branch_name_containing_master_does_not_prove_a_merge(self):
         """The old substring guard deletes this unmerged branch's worktree."""
         commit = self.create_worktree("fix-master-build", unmerged=True)
@@ -184,6 +192,18 @@ class GitRmWorktreeTest(GitRmWorktreeTestCase):
         self.assertEqual(self.git(self.worktree, "rev-parse", "HEAD"), commit)
         self.assertEqual(self.git(self.remote, "rev-parse", "topic"), commit)
 
+    def test_reports_literal_retained_module_path(self):
+        """A retained path must survive Bash's optional echo escape processing."""
+        module = self.create_populated_submodule()
+        git_dir = Path(self.git(module, "rev-parse", "--absolute-git-dir"))
+        commit = self.create_private_module_branch(module)
+        self.git(self.worktree, "submodule", "deinit", "module")
+        renamed = git_dir.rename(git_dir.with_name(r"x\cy"))
+        bash_env = self.root / "bash_env"
+        bash_env.write_text("shopt -s xpg_echo\n", encoding="utf-8")
+        self.env["BASH_ENV"] = str(bash_env)
+        self.assert_retained_ref(renamed, "private/work", commit)
+
 
 class GitRmWorktreeRemovalTest(GitRmWorktreeTestCase):
     """Keep other worktrees and private submodule work intact."""
@@ -320,9 +340,10 @@ class GitRmWorktreeRemovalTest(GitRmWorktreeTestCase):
                 self.assertTrue(self.worktree.is_dir())
 
     def test_refuses_stray_file_in_retained_modules(self):
-        """Report a non-directory entry instead of skipping it."""
+        """Report the full stray path even when it contains a backslash."""
         module = self.create_populated_submodule()
-        stray = Path(self.git(module, "rev-parse", "--absolute-git-dir")).parent / "x"
+        git_dir = Path(self.git(module, "rev-parse", "--absolute-git-dir"))
+        stray = git_dir.parent / r"x\cy"
         stray.write_text("stray\n", encoding="utf-8")
         result = self.remove_worktree()
         self.assert_inspection_refusal(result, stray)

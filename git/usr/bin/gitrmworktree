@@ -22,7 +22,7 @@ while (($# > 0)); do
 done
 
 if [ -z "${WORKTREE_PATH:-}" ]; then
-	>&2 echo "Usage: $0 [--force] <worktree-path>"
+	print -ru2 -- "Usage: $0 [--force] <worktree-path>"
 	exit 3
 fi
 
@@ -73,15 +73,15 @@ change_to_force_push_directory() {
 
 delete_remote_branch() {
 	if [ -z "$REMOTE_NAME" ] || [ "$REMOTE_NAME" = . ]; then
-		>&2 echo "No external push remote for branch $BRANCH_NAME, not deleting it remotely"
+		print -ru2 -- "No external push remote for branch $BRANCH_NAME, not deleting it remotely"
 	elif [ $FORCE -eq 1 ]; then
 		if ! git_common push "$REMOTE_NAME" -d "$BRANCH_NAME"; then
-			>&2 echo "Failed to delete remote branch $REMOTE_NAME/$BRANCH_NAME"
+			print -ru2 -- "Failed to delete remote branch $REMOTE_NAME/$BRANCH_NAME"
 			return 1
 		fi
 	elif [ -n "$REMOTE_TIP" ]; then
 		if ! git_common push --force-with-lease="$REMOTE_BRANCH_REF:$REMOTE_TIP" "$REMOTE_NAME" ":$REMOTE_BRANCH_REF"; then
-			>&2 echo "Failed to delete remote branch $REMOTE_NAME/$BRANCH_NAME; keeping the local branch"
+			print -ru2 -- "Failed to delete remote branch $REMOTE_NAME/$BRANCH_NAME; keeping the local branch"
 			return 1
 		fi
 	fi
@@ -89,19 +89,19 @@ delete_remote_branch() {
 
 if [ $FORCE -ne 1 ]; then
 	if [ "$WORKTREE_GIT_DIR" = "$COMMON_GIT_DIR" ]; then
-		>&2 echo "$WORKTREE_PATH is not a linked worktree"
+		print -ru2 -- "$WORKTREE_PATH is not a linked worktree"
 		popd || exit 1
 		exit 3
 	fi
 	if [ "${COMMON_GIT_DIR:t}" != .git ]; then
-		>&2 echo "Unsupported repository layout: $COMMON_GIT_DIR is not <main>/.git"
+		print -ru2 -- "Unsupported repository layout: $COMMON_GIT_DIR is not <main>/.git"
 		popd || exit 1
 		exit 3
 	fi
 	WORKTREE_PREFIX=$(git rev-parse --show-prefix)
 	readonly WORKTREE_PREFIX
 	if [ -n "$WORKTREE_PREFIX" ]; then
-		>&2 echo "$WORKTREE_PATH is not the top of a worktree"
+		print -ru2 -- "$WORKTREE_PATH is not the top of a worktree"
 		popd || exit 1
 		exit 3
 	fi
@@ -109,8 +109,8 @@ if [ $FORCE -ne 1 ]; then
 	WORKTREE_STATUS=$(git status --porcelain --untracked-files=all --ignore-submodules=none)
 	readonly WORKTREE_STATUS
 	if [ -n "$WORKTREE_STATUS" ]; then
-		>&2 echo "Worktree $WORKTREE_DIR has uncommitted changes:"
-		>&2 echo "$WORKTREE_STATUS"
+		print -ru2 -- "Worktree $WORKTREE_DIR has uncommitted changes:"
+		print -ru2 -- "$WORKTREE_STATUS"
 		popd || exit 1
 		exit 4
 	fi
@@ -122,7 +122,7 @@ readonly WORKTREE_ABSOLUTE_PATH
 BRANCH_NAME=$(git branch --show-current)
 readonly BRANCH_NAME
 if [ $FORCE -ne 1 ] && [ -z "$BRANCH_NAME" ]; then
-	>&2 echo "$WORKTREE_PATH is not on a branch (detached HEAD, or a rebase or bisect in progress)"
+	print -ru2 -- "$WORKTREE_PATH is not on a branch (detached HEAD, or a rebase or bisect in progress)"
 	popd || exit 1
 	exit 3
 fi
@@ -153,7 +153,7 @@ readonly REMOTE_NAME
 # i.e. git remote show [remote-name] | grep 'HEAD branch'
 readonly TRUNK_BRANCH=master
 if [ $FORCE -ne 1 ] && [ "$BRANCH_NAME" = "$TRUNK_BRANCH" ]; then
-	>&2 echo "Refusing to delete $TRUNK_BRANCH, use git worktree remove instead"
+	print -ru2 -- "Refusing to delete $TRUNK_BRANCH, use git worktree remove instead"
 	popd || exit 1
 	exit 2
 fi
@@ -161,13 +161,13 @@ fi
 check_retained_modules() {
 	local dir="$1" entry
 	if [[ -L "$dir" || -e "$dir" && (! -d "$dir" || ! -r "$dir" || ! -x "$dir") ]]; then
-		>&2 echo "Cannot safely inspect submodule entry $dir"
+		print -ru2 -- "Cannot safely inspect submodule entry $dir"
 		return 1
 	fi
 	if [[ -f "$dir/HEAD" || -f "$dir/config" ]]; then
 		for entry in "$dir/HEAD" "$dir/config"; do
 			if [[ -L "$entry" ]]; then
-				>&2 echo "Cannot safely inspect submodule file $entry"
+				print -ru2 -- "Cannot safely inspect submodule file $entry"
 				return 1
 			fi
 		done
@@ -235,7 +235,7 @@ fi
 
 if [ $FORCE -ne 1 ]; then
 	if ! merged_into_trunk "refs/heads/$BRANCH_NAME"; then
-		>&2 echo "Branch $BRANCH_NAME checked out at $WORKTREE_DIR is not fully merged"
+		print -ru2 -- "Branch $BRANCH_NAME checked out at $WORKTREE_DIR is not fully merged"
 		popd || exit 1
 		exit 2
 	fi
@@ -247,14 +247,14 @@ if [ $FORCE -ne 1 ] && [ -n "$REMOTE_NAME" ] && [ "$REMOTE_NAME" != . ]; then
 	PUSH_URL=$(git_common remote get-url --push --all "$REMOTE_NAME")
 	readonly PUSH_URL
 	if [[ "$PUSH_URL" = *$'\n'* ]]; then
-		>&2 echo "Refusing remote $REMOTE_NAME with multiple push URLs"
+		print -ru2 -- "Refusing remote $REMOTE_NAME with multiple push URLs"
 		popd || exit 1
 		exit 3
 	fi
 	VERIFY_URL=$(git_common ls-remote --get-url "$PUSH_URL")
 	readonly VERIFY_URL
 	if [ "$VERIFY_URL" != "$PUSH_URL" ]; then
-		>&2 echo "Push URL for $REMOTE_NAME would be rewritten during verification"
+		print -ru2 -- "Push URL for $REMOTE_NAME would be rewritten during verification"
 		popd || exit 1
 		exit 3
 	fi
@@ -264,7 +264,7 @@ if [ $FORCE -ne 1 ] && [ -n "$REMOTE_NAME" ] && [ "$REMOTE_NAME" != . ]; then
 		git_common fetch --no-tags "$PUSH_URL" "$REMOTE_BRANCH_REF"
 		REMOTE_TIP=$(git_common rev-parse --verify FETCH_HEAD)
 		if ! merged_into_trunk "$REMOTE_TIP"; then
-			>&2 echo "Remote branch $REMOTE_NAME/$BRANCH_NAME has commits not in $TRUNK_BRANCH"
+			print -ru2 -- "Remote branch $REMOTE_NAME/$BRANCH_NAME has commits not in $TRUNK_BRANCH"
 			popd || exit 1
 			exit 2
 		fi

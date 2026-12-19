@@ -56,7 +56,7 @@ check_commits() {
 	# trusted even when they reach a local repository (ext::, ssh://localhost).
 	case ":${GIT_ALLOW_PROTOCOL-}:" in
 	*:file:*)
-		>&2 echo "$displaypath: GIT_ALLOW_PROTOCOL allows file, not checking remote branches and tags"
+		printf "%s: GIT_ALLOW_PROTOCOL allows file, not checking remote branches and tags\n" "$displaypath" >&2
 		return 1
 		;;
 	esac
@@ -68,7 +68,7 @@ check_commits() {
 		if ! advertised=$(GIT_PROTOCOL_FROM_USER=0 \
 			git -c protocol.file.allow=never ls-remote --heads --tags -- "$remote"); then
 			# A failed lookup only leaves commits unverified.
-			>&2 echo "$displaypath: cannot list branches and tags of remote $remote"
+			printf "%s: cannot list branches and tags of remote %s\n" "$displaypath" "$remote" >&2
 			continue
 		fi
 		published+=$'\n'$advertised
@@ -110,5 +110,5 @@ test -z "$ref_links" || printf "%s\n" "$ref_links" >&2
 test -z "$unpushed" || printf "%s: cannot verify publication of commit %s\n" "$displaypath" "$unpushed" >&2
 test -z "$unpushed" || test -z "$local_remote" ||
 	printf "%s: remote %s has a local path, so remote-tracking branches don't count\n" "$displaypath" "$local_remote" >&2
->&2 echo "$displaypath has unpushed commits, a stash or a ref symlink, or cannot be read"
+printf "%s has unpushed commits, a stash or a ref symlink, or cannot be read\n" "$displaypath" >&2
 exit 1
