@@ -120,11 +120,12 @@ class GitRmWorktreeTestCase(unittest.TestCase):
         self.git(self.main, "config", "branch.topic.merge", "refs/heads/base")
         return base, commit
 
-    def assert_rev_list_finds_nothing_unpushed(self, repo):
-        """Assert the check's query, without its guards, finds nothing to keep."""
+    def assert_rev_list_finds_nothing_unpushed(self, repo, *revisions):
+        """Assert an unguarded walk of the check's or these revisions finds nothing."""
+        revisions = revisions or ("--all", "--reflog")
         self.assertEqual(
             self.git(
-                repo, "rev-list", "-n", "1", "HEAD", "--all", "--not", "--remotes"
+                repo, "rev-list", "-n", "1", "HEAD", *revisions, "--not", "--remotes"
             ),
             "",
         )
@@ -209,11 +210,17 @@ class GitRmWorktreeTestCase(unittest.TestCase):
 
     def create_private_module_branch(self, module):
         """Leave the private commit reachable only through its branch."""
-        base = self.git(module, "rev-parse", "HEAD")
-        self.git(module, "switch", "-c", "private/work")
-        self.git(module, "commit", "--allow-empty", "-m", "Unpushed work")
-        commit = self.git(module, "rev-parse", "HEAD")
-        self.git(module, "switch", "--detach", base)
+        commit = self.git(
+            module, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "Unpushed work"
+        )
+        self.git(
+            module,
+            "-c",
+            "core.logAllRefUpdates=false",
+            "branch",
+            "private/work",
+            commit,
+        )
         return commit
 
     def assert_retained_ref(self, git_dir, ref, expected):

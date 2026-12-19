@@ -52,11 +52,12 @@ check_reflogs() {
 }
 
 first_unpushed() {
+	# Worktree removal deletes the module's reflogs along with its objects.
 	# Local grafts and replacements can make a private commit look published.
 	# A partial clone would fetch each missing object from its promisor remote.
 	sed -n 's/^\([0-9a-f]*\)[[:space:]].*/^\1/p' |
 		GIT_GRAFT_FILE='' GIT_NO_LAZY_FETCH=1 git --no-replace-objects rev-list \
-			-n 1 "$@" HEAD --all --stdin --
+			-n 1 "$@" HEAD --all --reflog --stdin --
 }
 
 check_commits() {

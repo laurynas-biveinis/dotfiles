@@ -401,8 +401,14 @@ class GitRmWorktreeRemovalTest(GitRmWorktreeTestCase):
     def test_preserves_private_submodule_notes_unless_forced(self):
         """Protect private commits outside branch and tag refs unless forced."""
         module = self.create_populated_submodule()
-        self.git(module, "notes", "add", "-m", "Private note")
+        # Without a notes reflog, only rev-list --all reaches the note.
+        self.git(
+            module, "-c", "core.logAllRefUpdates=false", "notes", "add", "-m", "Note"
+        )
         note = self.git(module, "rev-parse", "refs/notes/commits")
+        self.assert_rev_list_finds_nothing_unpushed(
+            module, "--branches", "--tags", "--reflog"
+        )
         self.assert_module_refusal(self.remove_worktree())
         self.assertEqual(self.git(module, "rev-parse", "refs/notes/commits"), note)
         result = self.remove_worktree("--force")
@@ -477,7 +483,7 @@ class GitRmWorktreeEmbeddedSubmoduleTest(GitRmWorktreeTestCase):
 
 
 class GitRmWorktreeSubmoduleStashTest(GitRmWorktreeTestCase):
-    """Keep submodule stashes, including ones rev-list --all cannot see."""
+    """Keep submodule stashes, even ones whose commits are all published."""
 
     def test_preserves_deinitialized_submodule_stash(self):
         """Deinit leaves the stash in the worktree's module repository."""
@@ -511,18 +517,16 @@ class GitRmWorktreeSubmoduleStashTest(GitRmWorktreeTestCase):
                     (git_dir / "refs/stash").read_text(encoding="utf-8"), contents
                 )
 
-    def test_preserves_older_stash_behind_published_tip(self):
-        """rev-list --all misses a stash kept only in the reflog."""
+    def test_preserves_published_stash(self):
+        """Only the stash check can refuse once every stash commit is published."""
         module = self.create_populated_submodule()
-        older = self.stash_module_work(module)
-        newer = self.stash_module_work(module, "published stash\n")
-        self.git(module, "push", "origin", f"{newer}:refs/heads/published-stash")
+        stash = self.stash_module_work(module)
+        self.git(module, "push", "origin", f"{stash}:refs/heads/published-stash")
         self.assert_rev_list_finds_nothing_unpushed(module)
-        self.assertEqual(
-            self.git(module, "rev-list", "-n", "1", older, "--not", "--remotes"), older
-        )
-        self.assert_module_refusal(self.remove_worktree())
-        self.assertEqual(self.git(module, "rev-parse", "stash@{1}"), older)
+        result = self.remove_worktree()
+        self.assert_module_refusal(result)
+        self.assertIn("refs/stash", result.stderr.splitlines())
+        self.assertEqual(self.git(module, "rev-parse", "refs/stash"), stash)
 
 
 class GitRmWorktreeRemoteTest(GitRmWorktreeTestCase):

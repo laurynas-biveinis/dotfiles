@@ -131,8 +131,9 @@ tramp treesit which-key
   since their indexes and reflogs live in the submodule's Git directory.
   Ignored files are still removed.
   Submodule commits must be reachable from a remote-tracking branch or
-  an advertised branch or tag. Remote-tracking branches don't count if
-  any remote has a local path.
+  an advertised branch or tag. This includes commits kept only by a reflog,
+  such as detached commits left behind by `git submodule update`.
+  Remote-tracking branches don't count if any remote has a local path.
   Per-worktree refs (`refs/worktree/`, `refs/bisect/`, `refs/rewritten/`) also
   block removal.
   A prefix argument passes `--force`, bypassing every script safety check and

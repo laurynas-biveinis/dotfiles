@@ -64,6 +64,19 @@ class GitRmWorktreeSubmoduleReflogTest(GitRmWorktreeTestCase):
         self.assertEqual(result.returncode, 4, result.stderr)
         self.assertEqual(self.git(self.module, "rev-parse", "HEAD"), commit)
 
+    def test_preserves_commit_reachable_only_from_head_reflog(self):
+        """Submodule update leaves a clean checkout at the recorded commit."""
+        commit = self.commit_detached_work(self.module)
+        self.git(self.worktree, "submodule", "update")
+        self.assert_rev_list_finds_nothing_unpushed(self.module, "--all")
+        result = self.remove_worktree()
+        self.assert_module_refusal(result)
+        self.assertIn(
+            f"module: cannot verify publication of commit {commit}",
+            result.stderr.splitlines(),
+        )
+        self.assertEqual(self.git(self.module, "cat-file", "-t", commit), "commit")
+
     @unittest.skipIf(os.geteuid() == 0, "root can read mode 000 files")
     def test_refuses_unreadable_submodule_reflog(self):
         """The module's HEAD log can outlive a submodule update."""
