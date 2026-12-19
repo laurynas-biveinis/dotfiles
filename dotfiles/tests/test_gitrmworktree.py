@@ -37,6 +37,22 @@ class GitRmWorktreeTest(GitRmWorktreeTestCase):
             self.git(self.remote, "rev-parse", "refs/heads/fix-master-build"), commit
         )
 
+    def test_graft_cannot_make_local_branch_look_merged(self):
+        """A graft can add the topic as a parent without changing master."""
+        tip = self.create_worktree(unmerged=True)
+        base = self.git(self.main, "rev-parse", "master")
+        self.git(self.main, "commit", "--allow-empty", "-m", "Unrelated work")
+        master = self.git(self.main, "rev-parse", "master")
+        (self.main / ".git/info/grafts").write_text(
+            f"{master} {base} {tip}\n", encoding="utf-8"
+        )
+        self.git(self.main, "merge-base", "--is-ancestor", tip, "master")
+        self.assert_refusal(
+            self.remove_worktree(),
+            "Branch topic checked out at worktree is not fully merged",
+        )
+        self.assert_topic_preserved(tip, tip)
+
     def test_refuses_tracked_changes(self):
         """Both unstaged and staged edits survive default removal."""
         commit = self.create_worktree()
@@ -605,8 +621,7 @@ class GitRmWorktreeRemoteTest(GitRmWorktreeTestCase):
         self.git(self.worktree, "push", "origin", "topic")
         self.git(self.worktree, "reset", "--hard", "master")
         self.assert_remote_refusal(self.remove_worktree())
-        self.assertEqual(self.git(self.worktree, "rev-parse", "HEAD"), base)
-        self.assertEqual(self.git(self.remote, "rev-parse", "topic"), remote_tip)
+        self.assert_topic_preserved(base, remote_tip)
 
     def advance_remote_topic(self, remote):
         """Create a remote-only commit without updating the checkout tracking refs."""
@@ -616,6 +631,17 @@ class GitRmWorktreeRemoteTest(GitRmWorktreeTestCase):
         )
         self.git(remote, "update-ref", "refs/heads/topic", commit)
         return commit
+
+    def test_replacement_cannot_make_remote_branch_look_merged(self):
+        """Only the replacement for master includes the remote tip."""
+        base = self.create_worktree()
+        remote_tip = self.advance_remote_topic(self.remote)
+        self.git(self.main, "fetch", "origin")
+        self.git(self.main, "commit", "--allow-empty", "-m", "Unrelated work")
+        self.git(self.main, "replace", "--graft", "master", "master^", remote_tip)
+        self.git(self.main, "merge-base", "--is-ancestor", remote_tip, "master")
+        self.assert_remote_refusal(self.remove_worktree())
+        self.assert_topic_preserved(base, remote_tip)
 
     def test_narrow_fetch_configuration_does_not_hide_remote_commits(self):
         """Inspect the remote branch even when the configured fetch omits it."""
@@ -628,8 +654,7 @@ class GitRmWorktreeRemoteTest(GitRmWorktreeTestCase):
             "+refs/heads/master:refs/remotes/origin/master",
         )
         self.assert_remote_refusal(self.remove_worktree())
-        self.assertEqual(self.git(self.remote, "rev-parse", "topic"), remote_tip)
-        self.assertEqual(self.git(self.worktree, "rev-parse", "HEAD"), base)
+        self.assert_topic_preserved(base, remote_tip)
 
     def test_remote_advance_between_check_and_push_is_not_deleted(self):
         """A stale deletion lease must preserve concurrent remote work."""

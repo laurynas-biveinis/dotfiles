@@ -43,6 +43,12 @@ git_common() {
 	git --git-dir="$COMMON_GIT_DIR" "$@"
 }
 
+merged_into_trunk() {
+	# Pushing master omits ancestry supplied by local grafts and replacements.
+	GIT_GRAFT_FILE='' git_common --no-replace-objects merge-base \
+		--is-ancestor "$1" "refs/heads/$TRUNK_BRANCH"
+}
+
 change_to_force_push_directory() {
 	local push_is_bare push_candidate push_inside push_top push_git_dir
 	local -a push_records
@@ -228,7 +234,7 @@ else
 fi
 
 if [ $FORCE -ne 1 ]; then
-	if ! git_common merge-base --is-ancestor "refs/heads/$BRANCH_NAME" "refs/heads/$TRUNK_BRANCH"; then
+	if ! merged_into_trunk "refs/heads/$BRANCH_NAME"; then
 		>&2 echo "Branch $BRANCH_NAME checked out at $WORKTREE_DIR is not fully merged"
 		popd || exit 1
 		exit 2
@@ -257,7 +263,7 @@ if [ $FORCE -ne 1 ] && [ -n "$REMOTE_NAME" ] && [ "$REMOTE_NAME" != . ]; then
 	if [ -n "$REMOTE_BRANCH" ]; then
 		git_common fetch --no-tags "$PUSH_URL" "$REMOTE_BRANCH_REF"
 		REMOTE_TIP=$(git_common rev-parse --verify FETCH_HEAD)
-		if ! git_common merge-base --is-ancestor "$REMOTE_TIP" "refs/heads/$TRUNK_BRANCH"; then
+		if ! merged_into_trunk "$REMOTE_TIP"; then
 			>&2 echo "Remote branch $REMOTE_NAME/$BRANCH_NAME has commits not in $TRUNK_BRANCH"
 			popd || exit 1
 			exit 2

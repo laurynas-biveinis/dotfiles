@@ -147,6 +147,16 @@ class GitRmWorktreeTestCase(unittest.TestCase):
             result, "Remote branch origin/topic has commits not in master"
         )
 
+    def assert_topic_preserved(self, local_tip, remote_tip):
+        """Check the linked checkout and both topic refs after a refusal."""
+        self.assertEqual(self.git(self.worktree, "rev-parse", "HEAD"), local_tip)
+        self.assertEqual(
+            self.git(self.main, "rev-parse", "refs/heads/topic"), local_tip
+        )
+        self.assertEqual(
+            self.git(self.remote, "rev-parse", "refs/heads/topic"), remote_tip
+        )
+
     def assert_inspection_refusal(self, result, path, kind="entry"):
         """Assert that the retained-module walk refused a path it cannot trust."""
         self.assert_refusal(result, f"Cannot safely inspect submodule {kind} {path}")
