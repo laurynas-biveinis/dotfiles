@@ -37,11 +37,17 @@
 # - lldb_mysqld_core: macOS, open the only core in /cores in lldb against
 #   mysqld; run from a build directory's mysql-test
 # - mysql_cmake: in a build directory, figure out CMake options & run it. Any
-#   arguments will be passed through to CMake
+#   arguments will be passed through to CMake. For MySQL before 8.3.0,
+#   downloads Boost to ~/vilniusdb/mysql-boost if missing
 # - mysql_build [type]: configure and build from a source tree or, without
-#   a type, from an existing build directory
+#   a type, from an existing build directory. Updates Git submodules, calls
+#   mysql_cmake, points the source root's compile_commands.json symlink at
+#   this build and calls mysql_rebuild
 # - mysql_build_all: build all build dirs below
-# - mysql_rebuild: in a build directory, build
+# - mysql_rebuild: run Ninja in a build directory. On macOS, leaves Homebrew's
+#   googletest unlinked and, for MySQL before 8.0.33, temporarily unlinks
+#   OpenSSL kegs newer than 1.1. An interruption can leave those kegs unlinked
+#   until the next such build
 # - mysql_rebuild_all: rebuild all build dirs below
 #
 # Works on Linux and macOS (both Intel and Apple Silicon), with Xcode Command
