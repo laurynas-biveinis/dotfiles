@@ -418,10 +418,11 @@ mysql_export_environment_helpers() {
 			"-DCMAKE_CXX_COMPILER=$brew_opt/llvm@12/bin/clang++")
 		declare -ga MYCLANG13=("-DCMAKE_C_COMPILER=$brew_opt/llvm@13/bin/clang"
 			"-DCMAKE_CXX_COMPILER=$brew_opt/llvm@13/bin/clang++")
-		# CMAKE_AR settings below workaround
+		# The CMAKE_AR workaround below addresses
 		# https://bugs.mysql.com/bug.php?id=113113 (Build failure with
-		# Homebrew LLVM 14-17 on macOS). Remove the workaround when
-		# 8.4.4 and 9.2.0 are the oldest supported versions.
+		# Homebrew LLVM 14-19 on macOS). MySQL picks a Homebrew
+		# Clang's own ar only since 8.4.4 and 9.2.0. Remove the
+		# workaround when those are the oldest supported versions.
 		for ((v = 14; v <= newest_llvm; ++v)); do
 			mysql_export_array "MYCLANG$v" \
 				"-DCMAKE_C_COMPILER=$brew_opt/llvm@$v/bin/clang" \
