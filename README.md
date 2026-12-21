@@ -128,7 +128,7 @@ tramp treesit which-key
   Unreadable, symlinked, or stray non-directory entries there also block
   removal, as do unreadable or symlinked submodule reflogs. A submodule
   with its own linked worktrees blocks removal even when they are clean,
-  since their indexes and reflogs live in the submodule's Git directory.
+  since their indices and reflogs live in the submodule's Git directory.
   Ignored files are still removed.
   Each submodule commit must be reachable from a branch or tag currently
   advertised by a remote. This includes commits kept only by a reflog,
