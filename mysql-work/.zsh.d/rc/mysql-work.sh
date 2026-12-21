@@ -1286,12 +1286,12 @@ rmtr() {
 rm_tmp_mtr() {
 	killall -9 mysql_server_mock 2>/dev/null
 	killall -9 mysqlrouter 2>/dev/null
-	rm -rf /tmp/mtr-* /tmp/router-* /tmp/mysqld-* /tmp/mysql-unique-ids \
-		/tmp/mysqlx.sock /tmp/mysqlx.sock.lock
+	rm -rf /tmp/mtr-*(N) /tmp/router-*(N) /tmp/mysqld-*(N) \
+		/tmp/mysql-unique-ids /tmp/mysqlx.sock /tmp/mysqlx.sock.lock
 }
 
 rm_cores_tmp_mtr() {
-	rmcores
+	rm -rf /cores/*(N)
 	rm_tmp_mtr
 }
 
