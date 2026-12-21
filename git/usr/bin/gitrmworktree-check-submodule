@@ -1,5 +1,7 @@
 #!/bin/bash
 # Exit nonzero if removing this submodule repository could lose local work.
+# Only advertised branches and tags establish publication. A tracking ref
+# can outlive an upstream deletion or rewrite, or come from a local push.
 # gitrmworktree runs it in each populated module through git submodule foreach,
 # and with GIT_DIR set for each retained repository.
 # displaypath names the module in messages.
@@ -18,17 +20,6 @@ git_path() {
 	# relative path. --path-format=absolute would resolve symlinks to refuse.
 	[[ $path == /* ]] || path=$PWD/$path
 	printf '%s' "$path"
-}
-
-all_urls_external() {
-	local fetch_url push_urls url
-	# Fetch uses only the first URL; push falls back to all of them.
-	fetch_url=$(git remote get-url -- "$1") || return 1
-	push_urls=$(git remote get-url --push --all -- "$1") || return 1
-	while IFS= read -r url; do
-		# A colon before the first slash also covers scp-style URLs.
-		[[ $url == *:* && ${url%%:*} != */* && $url != file://* ]] || return 1
-	done <<<"$fetch_url"$'\n'"$push_urls"
 }
 
 check_reflogs() {
@@ -54,31 +45,23 @@ check_reflogs() {
 first_unpushed() {
 	# Worktree removal deletes the module's reflogs along with its objects.
 	# Local grafts and replacements can make a private commit look published.
-	# A partial clone would fetch each missing object from its promisor remote.
+	# A tracking ref mirrors upstream, so its tip is not local work. Its whole
+	# reflog still counts, fetched tips included: a local push may have logged a
+	# private commit there.
+	# Ignore unfetched remote tips only after parsing local revisions. Keep
+	# partial clones from fetching the missing objects during this check.
 	sed -n 's/^\([0-9a-f]*\)[[:space:]].*/^\1/p' |
 		GIT_GRAFT_FILE='' GIT_NO_LAZY_FETCH=1 git --no-replace-objects rev-list \
-			-n 1 "$@" HEAD --all --reflog --stdin --
+			-n 1 HEAD --exclude='refs/remotes/*' --all --reflog --ignore-missing --stdin --
 }
 
 check_commits() {
-	local published=''
+	local remotes remote advertised published=''
 	remotes=$(git remote) || return 1
-	# A self-fetch or push can write any tracking ref, under any remote's name,
-	# without making another copy.
-	while IFS= read -r remote; do
-		test -n "$remote" || continue
-		all_urls_external "$remote" || {
-			local_remote=$remote
-			break
-		}
-	done <<<"$remotes"
-	if [ -z "$local_remote" ]; then
-		# Snapshot tips in ls-remote format: a fetch can add refs during the
-		# remote lookup below.
-		published=$(git for-each-ref --format='%(objectname) %(refname)' refs/remotes/) || return 1
+	if [ -z "$remotes" ]; then
+		printf "%s: no configured remote to verify publication\n" "$displaypath" >&2
+		return 1
 	fi
-	unpushed=$(first_unpushed <<<"$published") || return 1
-	test -n "$unpushed" || return 0
 
 	# A local repository, the module itself included, could advertise a branch
 	# or tag on the only copy of a commit. The -c below refuses local paths and
@@ -92,7 +75,6 @@ check_commits() {
 	esac
 	# Unlike for, read neither splits nor globs a hand-edited remote name.
 	while IFS= read -r remote; do
-		test -n "$remote" || continue
 		# git submodule foreach exports GIT_PROTOCOL_FROM_USER=0 too. Apply
 		# the same protocol policy to retained modules.
 		if ! advertised=$(GIT_PROTOCOL_FROM_USER=0 \
@@ -102,9 +84,7 @@ check_commits() {
 			continue
 		fi
 		published+=$'\n'$advertised
-		# Exclude advertised objects, including peeled commits, even if a
-		# local tag of the same name points elsewhere. Some may be unfetched.
-		unpushed=$(first_unpushed --ignore-missing <<<"$published") || return 1
+		unpushed=$(first_unpushed <<<"$published") || return 1
 		test -n "$unpushed" || return 0
 	done <<<"$remotes"
 	return 1
@@ -112,7 +92,6 @@ check_commits() {
 
 ref_links=
 unpushed=
-local_remote=
 stash_symbolic_status=0
 git symbolic-ref --quiet refs/stash >/dev/null || stash_symbolic_status=$?
 if stash_refs=$(git for-each-ref --format="%(refname)" refs/stash 2>&1) &&
@@ -137,8 +116,9 @@ fi
 
 test -z "$stash_refs" || printf "%s\n" "$stash_refs" >&2
 test -z "$ref_links" || printf "%s\n" "$ref_links" >&2
-test -z "$unpushed" || printf "%s: cannot verify publication of commit %s\n" "$displaypath" "$unpushed" >&2
-test -z "$unpushed" || test -z "$local_remote" ||
-	printf "%s: remote %s has a local path, so remote-tracking branches don't count\n" "$displaypath" "$local_remote" >&2
+if [ -n "$unpushed" ]; then
+	printf "%s: cannot verify publication of commit %s\n" "$displaypath" "$unpushed" >&2
+	printf "%s: if a remote branch has advanced, fetch all its remotes and retry\n" "$displaypath" >&2
+fi
 printf "%s has unpushed commits, a stash, a ref symlink or a linked worktree, or cannot be read\n" "$displaypath" >&2
 exit 1

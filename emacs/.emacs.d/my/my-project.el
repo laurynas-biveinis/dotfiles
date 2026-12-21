@@ -123,10 +123,11 @@ it requires a clean linked worktree with local and selected remote branches
 merged into master.  It honors locks and protects private commits and
 stashes in populated submodules and in repositories retained after
 deinitialization or removal, including those inside embedded submodules.
-Submodule commits must be reachable from a remote-tracking branch or
-an advertised branch or tag.  This includes commits kept only by a
+Each submodule commit must be reachable from a branch or tag currently
+advertised by an external remote.  This includes commits kept only by a
 reflog, such as detached commits left behind by git submodule update.
-Remote-tracking branches don't count if any remote has a local path.
+If an upstream branch has advanced, fetch all remotes in the submodule
+and retry.
 Per-worktree refs (refs/worktree/, refs/bisect/, refs/rewritten/) also
 block removal.
 The prefix argument FORCE passes --force, bypassing every script safety

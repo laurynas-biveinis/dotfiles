@@ -65,6 +65,10 @@ class GitRmWorktreeSubmoduleTagTest(GitRmWorktreeTestCase):
         self.git(module, "remote", "remove", "origin")
         result = self.remove_worktree()
         self.assert_module_refusal(result)
+        self.assertIn(
+            "module: no configured remote to verify publication",
+            result.stderr.splitlines(),
+        )
         self.assertNotIn("cannot list branches and tags", result.stderr)
 
     def test_asks_a_hand_configured_remote_by_its_whole_name(self):
@@ -90,7 +94,6 @@ class GitRmWorktreeSubmoduleTagTest(GitRmWorktreeTestCase):
         for allowed in ("file", "ssh:file:https"):
             with self.subTest(allowed=allowed):
                 self.env["GIT_ALLOW_PROTOCOL"] = allowed
-                # The local remote leaves every module commit unverified.
                 result = self.remove_worktree()
                 self.assert_module_refusal(result)
                 self.assertIn(
