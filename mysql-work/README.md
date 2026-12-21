@@ -46,6 +46,8 @@ I symlink these into the parent directory of all the source trees.
   and 8.0.29–8.0.32 builds hint it themselves.
   This script is not usable without its [Zsh utility
   functions](https://github.com/laurynas-biveinis/dotfiles/tree/master/mysql-work/.zsh.d/functions).
+  From a source tree, `mysql_build` enters the build directory for the
+  requested type (default `_build-debug`), creating it if needed.
   `mysql_cmake` selects debug, release, or benchmark options from the build
   directory name. Compiler, sanitizer, Valgrind, and macOS core-dump modifiers
   apply to every supported build type. A flavor/version without base options

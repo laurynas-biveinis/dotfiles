@@ -38,7 +38,8 @@
 #   mysqld; run from a build directory's mysql-test
 # - mysql_cmake: in a build directory, figure out CMake options & run it. Any
 #   arguments will be passed through to CMake
-# - mysql_build: in a build directory, CMake and build
+# - mysql_build [type]: configure and build from a source tree or, without
+#   a type, from an existing build directory
 # - mysql_build_all: build all build dirs below
 # - mysql_rebuild: in a build directory, build
 # - mysql_rebuild_all: rebuild all build dirs below
@@ -1170,47 +1171,41 @@ mysql_rebuild() (
 	return rebuild_status
 )
 
-mysql_build_in_build_dir() {
+mysql_build() {
+	if [[ ${PWD:t} == "$MY_BUILD_DIR_PREFIX"* && -n ${1-} ]]; then
+		>&2 echo "Build type given but already in a build dir"
+		return 1
+	fi
+
+	# Interrupting this slow step must not leave an empty build directory.
 	if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
 		git submodule update --init --recursive || return $?
 	fi
-	mysql_cmake "$@" || return $?
 
-	declare -r build_dir="${PWD:t}"
+	declare new_build_dir=
+	if [[ ${PWD:t} != "$MY_BUILD_DIR_PREFIX"* ]]; then
+		declare -r build_dir="$MY_BUILD_DIR_PREFIX${1:-$MY_DEFAULT_BUILD_TYPE}"
+		if [[ ! -d $build_dir ]]; then
+			mkdir -- "$build_dir" || return 1
+			new_build_dir=$build_dir
+		fi
+		cd -- "$build_dir" || return 1
+	fi
 
-	pushd .. || return 1
+	mysql_cmake || {
+		declare -i -r cmake_status=$?
+		declare -a -r entries=(*(DNY1))
+		if [[ -n $new_build_dir ]] && ((${#entries[@]} == 0)); then
+			cd .. && rmdir -- "$new_build_dir"
+		fi
+		return "$cmake_status"
+	}
 
 	# TODO(laurynas): an option for temp builds that does not touch the
 	# symlink
-	ln -sf "$build_dir/compile_commands.json" .
-
-	popd || return 1
+	ln -sf "${PWD:t}/compile_commands.json" ..
 
 	mysql_rebuild
-}
-
-mysql_cd_into_build_dir() {
-	declare -r build_type=$1
-	declare -r build_dir="$MY_BUILD_DIR_PREFIX$build_type"
-	mkdir -p "$build_dir"
-	cd "$build_dir" || return 1
-}
-
-mysql_build() {
-	declare -r build_type_arg=$1
-	declare -r cur_dir_name="${PWD:t}"
-
-	if [ -n "$build_type_arg" ]; then
-		if [[ $cur_dir_name == "$MY_BUILD_DIR_PREFIX"* ]]; then
-			>&2 echo "Build type given but already in a build dir"
-			return 1
-		fi
-		mysql_cd_into_build_dir "$build_type_arg" || return 1
-	elif [[ $cur_dir_name != "$MY_BUILD_DIR_PREFIX"* ]]; then
-		mysql_cd_into_build_dir "$MY_DEFAULT_BUILD_TYPE" || return 1
-	fi
-
-	mysql_build_in_build_dir
 }
 
 # Must be called from the directory containing all the build directories
