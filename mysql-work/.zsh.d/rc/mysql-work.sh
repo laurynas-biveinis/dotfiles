@@ -44,8 +44,8 @@
 # - mysql_rebuild: in a build directory, build
 # - mysql_rebuild_all: rebuild all build dirs below
 #
-# Works on Linux and macOS (both Intel and Apple Silicon), Xcode Command Line
-# Tools 16.0.
+# Works on Linux and macOS (both Intel and Apple Silicon), with Xcode Command
+# Line Tools 27.3 on Apple Silicon.
 
 # mysql-work functions
 autoload mysql_find_version_file
