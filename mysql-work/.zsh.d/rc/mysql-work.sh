@@ -1123,6 +1123,9 @@ mysql_cmake() {
 	*llvm*)
 		preset=MYCLANG compiler=LLVM
 		;;
+	*gcc*)
+		preset=MYGCC compiler=GCC
+		;;
 	esac
 	if [[ -n $preset ]]; then
 		if ((! ${(P)+preset})); then

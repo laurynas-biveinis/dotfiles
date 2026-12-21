@@ -263,6 +263,7 @@ done
             ("llvm-120", "LLVM 120", "mysql_cmake"),
             ("gcc-10", "GCC 10", "mysql_cmake"),
             ("gcc-140", "GCC 140", "mysql_cmake"),
+            ("gcc-custom", "GCC", "mysql_cmake"),
             ("llvm-21", "LLVM 21", "unset MYCLANG21; mysql_cmake"),
             ("gcc-14", "GCC 14", "unset MYGCC14; mysql_cmake"),
             ("llvm", "LLVM", "unset MYCLANG; mysql_cmake"),
@@ -283,7 +284,7 @@ done
                     self.assertFalse(self.cmake_called(build.name))
 
     def test_repeated_compiler_labels_select_one_compiler(self):
-        """A numbered compiler beats a label, and numbered LLVM beats numbered GCC.
+        """A numbered compiler beats a label, and LLVM beats GCC within each kind.
 
         Within one compiler, the last number beats earlier ones.
         """
@@ -298,6 +299,7 @@ done
             ("gcc-13-gcc-14", "GCC 14", 0),
             ("gcc-13-llvm-21", "LLVM 21", 0),
             ("llvm-21-gcc-13", "LLVM 21", 0),
+            ("gcc-custom-llvm-custom", "LLVM", 0),
             ("llvm-99-llvm-custom", "LLVM 99", 1),
             ("gcc-99-gcc-custom", "GCC 99", 1),
         )
