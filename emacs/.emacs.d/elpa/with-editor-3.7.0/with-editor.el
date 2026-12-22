@@ -6,8 +6,8 @@
 ;; Homepage: https://github.com/magit/with-editor
 ;; Keywords: processes terminals
 
-;; Package-Version: 3.6.0
-;; Package-Revision: v3.6.0-0-g3218d480d2c2
+;; Package-Version: 3.7.0
+;; Package-Revision: v3.7.0-0-g160c8cfe18ca
 ;; Package-Requires: (
 ;;     (emacs   "28.1")
 ;;     (compat  "31.1")
@@ -408,10 +408,6 @@ And some tools that do not handle $EDITOR properly also break."
                    (server-delete-client client))
                  (when (buffer-live-p buf)
                    (kill-buffer buf)))
-             ;; Fallback for when emacs was used as $EDITOR
-             ;; instead of emacsclient or the sleeping editor.
-             ;; See https://github.com/magit/magit/issues/2258.
-             (ignore-errors (delete-file buffer-file-name))
              (kill-buffer)))
           (t
            (save-buffer)
@@ -767,7 +763,7 @@ current Emacs instance as \"the editor\".
 
 PROCESS is only intended for use by `eat-exec-hook'.  When invoked
 interactively, INTERACTIVE is non-nil, which suppresses the call to
-\"clear\" (only relevant in `vterm-mode', `eat-mode', and `ghostel-mode').
+\"clear\" (only relevant in `vterm-mode', `eat-mode' and `ghostel-mode').
 
 This command can be used in `shell-mode', `term-mode', `eshell-mode',
 `vterm-mode', `eat-mode' and `ghostel-mode'."
@@ -778,7 +774,7 @@ This command can be used in `shell-mode', `term-mode', `eshell-mode',
   (user-error "with-editor-export-editor cannot be used in %s buffers"
               major-mode))
 
-(cl-defmethod with-editor--export-editor ;commit-mode
+(cl-defmethod with-editor--export-editor ;comint-mode
   (envvar _ _ &context (major-mode comint-mode))
   (when-let ((process (get-buffer-process (current-buffer))))
     (goto-char (process-mark process))

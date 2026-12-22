@@ -27,6 +27,8 @@ HintType = dict[
     Any,
 ]
 NdSexp_WrapState = tuple[bool, ...]
+# The indentation of an S-expression's nodes, see `NdSexp.calc_nodes_level_next`.
+NdSexp_LevelNext = tuple[int, int, int, int, int]
 
 __all__ = (
     'main',
@@ -76,17 +78,25 @@ def is_hash_prefix_special_case(text: str) -> bool:
     '''
     Return true if the hash should be connected to the following text.
     '''
+    # Skip quotes as the hash may be quoted (`'#s(..)` for e.g.).
+    text = text.replace(',@', ',').lstrip(',`\'')
     return (
         text.startswith('#') and
         (not text.startswith('#\''))
     )
 
 
-def is_prefix_symbol(text: str) -> bool:
+def is_prefix_symbol(text: str, is_connected: bool) -> bool:
     '''
-    Return true when ``text`` should be absorbed as a prefix of a following S-expression.
+    Return true when ``text`` should be absorbed as a prefix of a following S-expression or string.
+    Where ``is_connected`` is true when nothing separates them.
     '''
-    return (not text.lstrip('#,`\'')) or is_hash_prefix_special_case(text)
+    # Quotes are always a prefix, even when they're separated from the text they quote.
+    if not text.replace(',@', ',').lstrip('#,`\''):
+        return True
+    # A hash is only a prefix when it's connected: `#s(..)`, `#1=(..)` or `#&3"..."` for e.g.
+    # Otherwise it's the start of a separate argument, `(logand #xff (ash x 8))` for e.g.
+    return is_connected and is_hash_prefix_special_case(text)
 
 
 # ------------------------------------------------------------------------------
@@ -127,18 +137,14 @@ def apply_relaxed_wrap(node_parent: NdSexp, style: FmtStyle) -> None:
     - Grouping :key value pairs.
     - Grouping as a hint (needed for ``setq`` argument pairing).
 
-    This is done since every argument having it's own line is often not what users want,
+    This is done since every argument having its own line is often not what users want,
     especially for keyword-value pairs. So it's best to first perform a relaxed wrap,
     then only further wrap arguments if they exceed the fill-column (which must be done as a separate step).
     '''
 
-    node_prev = None
     force_newline = False
 
-    if node_parent.hints is not None:
-        hint_group = node_parent.hints.get('group')
-    else:
-        hint_group = None
+    hint_group = node_parent.hints.get('group')
 
     if hint_group is not None:
         assert isinstance(hint_group, list) and len(hint_group) == 2
@@ -161,6 +167,9 @@ def apply_relaxed_wrap(node_parent: NdSexp, style: FmtStyle) -> None:
         node_prev = node
     # Finish building 'nodes_with_trailing_comment_or_newline'.
 
+    # The first node tested follows none (not the last node of the map).
+    node_prev = None
+
     if hint_group is not None:
         # For data lists, the first group stays on the opening line.
         wrap_skip = (node_parent.index_wrap_hint - group_beg) if node_parent.hints.get('is_data') else 0
@@ -175,8 +184,6 @@ def apply_relaxed_wrap(node_parent: NdSexp, style: FmtStyle) -> None:
             if ok:
                 node.force_newline = True
             force_newline |= node.force_newline
-
-            node_prev = node
 
     else:
         for i, node in enumerate(nodes_iter):
@@ -233,7 +240,7 @@ def apply_relaxed_wrap(node_parent: NdSexp, style: FmtStyle) -> None:
 
 def apply_relaxed_wrap_when_multiple_args(node_parent: NdSexp, style: FmtStyle) -> None:
     '''
-    Relaxed wrap when the S-expression as 2 or more arguments passed in.
+    Relaxed wrap when the S-expression has 2 or more arguments passed in.
     '''
     if len(node_parent.nodes_only_code) - node_parent.index_wrap_hint > 1:
         apply_relaxed_wrap(node_parent, style)
@@ -292,18 +299,19 @@ def parse_local_defs(defs: FmtDefs, node_parent: NdSexp) -> None:
 
     So extract definitions from ourselves (function properties and function argument counts).
     '''
-    # Extract the number of functions from local definitions.
-    # Currently only used so we can break the number of arguments at '&rest'
+    # Extract the number of arguments of functions from local definitions (as `func-arity` does).
+    # Used so we can break the number of arguments at '&rest' for e.g.
     # since it's nearly always where we have the body of macros which is logically
     # where we want to break.
     if node_parent.nodes_only_code and node_parent.brackets == '()':
         node = node_parent.nodes_only_code[0]
         if isinstance(node, NdSymbol):
             symbol_type = None
+            # NOTE: `defadvice` isn't included, it advises a function without defining one,
+            # a definition would replace the function's own (from this file or elsewhere).
             if node.data in {
                     'defsubst',
                     'defun',
-                    'defadvice',
                     'iter-defun',
             }:
                 symbol_type = 'func'
@@ -345,6 +353,9 @@ def parse_local_defs(defs: FmtDefs, node_parent: NdSexp) -> None:
                                         break
                                     arg_index_max = j
                             break
+                    else:
+                        # Only required arguments, take them all.
+                        arg_index_min = arg_index_max = len(node_args.nodes_only_code)
 
                     if node.data in {'defun', 'defmacro'}:
                         if len(node_parent.nodes_only_code) >= 4:
@@ -507,14 +518,14 @@ def apply_rules_from_comments(node_parent: NdSexp) -> None:
                         continue
 
         elif isinstance(node, NdSexp):
-            if do_next_line:
-                if wrap_locked_next:
+            if not node.wrap_locked:
+                if do_next_line:
+                    if wrap_locked_next:
+                        node.wrap_locked = True
+                        apply_rules_recursive_locked(node)
+                elif wrap_locked:
                     node.wrap_locked = True
                     apply_rules_recursive_locked(node)
-            elif wrap_locked:
-                node.wrap_locked = True
-                apply_rules_recursive_locked(node)
-                do_next_line = False
 
         # Ensure the comment afterwards is immediately afterwards,
         # not just the next S-expression.
@@ -523,8 +534,7 @@ def apply_rules_from_comments(node_parent: NdSexp) -> None:
 
 def apply_rules_recursive_locked(node_parent: NdSexp) -> None:
     '''
-    Recursively apply new-lines based on the input, needed so existing formatting can be kept.
-    Used for ``--fmt-quoted=0`` support.
+    Recursively lock and apply new-lines based on the input, needed so existing formatting can be kept.
     '''
     # Also detect line changes between the parent and the child.
     prev_original_line = node_parent.original_lines[0]
@@ -534,6 +544,19 @@ def apply_rules_recursive_locked(node_parent: NdSexp) -> None:
         if prev_original_line != node.original_lines[0]:
             node.force_newline = True
             prev_original_line = node.original_lines[0]
+
+
+def apply_rules_from_quoted(node_parent: NdSexp) -> None:
+    '''
+    Apply rules for ``--fmt-quoted=0``.
+    '''
+    for node in node_parent.nodes_only_code:
+        if isinstance(node, NdSexp) and not node.wrap_locked:
+            if node.nodes_only_code and node.brackets == '()' and '\'' in node.prefix:
+                node.wrap_locked = True
+                apply_rules_recursive_locked(node)
+            else:
+                apply_rules_from_quoted(node)
 
 
 def resolve_arg_range(arg_range: list[int | None], num_items: int) -> range:
@@ -633,6 +656,7 @@ def _apply_hint_props(
             node.hints['is_data'] = True
 
         if (group_val := props.get('group')) is not None:
+            # NOTE: an invalid group isn't handled, see `apply_rules_recursive`.
             assert isinstance(group_val, list) and len(group_val) == 2
             group_beg, group_len = group_val
             assert isinstance(group_beg, int)
@@ -642,19 +666,20 @@ def _apply_hint_props(
                 node.hints['break_point'] = 'overflow'
                 node.index_wrap_hint = group_beg + group_len
 
-        if (break_val := props.get('break')) is not None:
-            if break_val == 'always':
-                apply_relaxed_wrap(node, cfg.style)
-            elif break_val == 'multi':
-                apply_relaxed_wrap_when_multiple_args(node, cfg.style)
+        if not node.wrap_locked:
+            if (break_val := props.get('break')) is not None:
+                if break_val == 'always':
+                    apply_relaxed_wrap(node, cfg.style)
+                elif break_val == 'multi':
+                    apply_relaxed_wrap_when_multiple_args(node, cfg.style)
 
-        children_hints = props.get('children')
-        if children_hints is not None:
-            children_nodes = node.nodes_only_code
-            num_children = len(children_nodes)
-            for child_range, child_props in children_hints:
-                for j in resolve_arg_range(child_range, num_children):
-                    _apply_hint_props(cfg, children_nodes[j], child_props)
+            children_hints = props.get('children')
+            if children_hints is not None:
+                children_nodes = node.nodes_only_code
+                num_children = len(children_nodes)
+                for child_range, child_props in children_hints:
+                    for j in resolve_arg_range(child_range, num_children):
+                        _apply_hint_props(cfg, children_nodes[j], child_props)
 
 
 def apply_args_hints(
@@ -685,13 +710,10 @@ def apply_rules_recursive(cfg: FmtConfig, node_parent: NdSexp) -> None:
     Without this, the LISP will be correct but not formatted in a way users might expect.
     '''
     use_native = cfg.style.use_native
-    wrap_locked = False
 
     # Optional.
     if node_parent.nodes_only_code and node_parent.brackets == '()':
-        if not cfg.use_quoted and '\'' in node_parent.prefix:
-            wrap_locked = True
-        elif isinstance(node := node_parent.nodes_only_code[0], NdSymbol):
+        if isinstance(node := node_parent.nodes_only_code[0], NdSymbol):
             data_strip = node.data.rstrip('-*')
             # First lookup built-in definitions, if they exist.
             if node_parent.hints.get('is_data'):
@@ -721,7 +743,7 @@ def apply_rules_recursive(cfg: FmtConfig, node_parent: NdSexp) -> None:
                 # argument split from the rest doesn't signify an important difference.
                 if symbol_type == 'func':
                     if hint_indent is None:
-                        if hints is not None and hints.get('break_point') != 'overflow':
+                        if hints.get('break_point') != 'overflow':
                             if node_parent.index_wrap_hint >= len(node_parent.nodes_only_code):
                                 node_parent.index_wrap_hint = 1
 
@@ -734,8 +756,6 @@ def apply_rules_recursive(cfg: FmtConfig, node_parent: NdSexp) -> None:
                 elif symbol_type == 'special':
                     # Used for special forms `unwind-protect`, `progn` .. etc.
                     node_parent.wrap_all_or_nothing_hint = True
-                    if hints is None:
-                        hints = {}
                     if 'break' not in hints:
                         hints['break'] = 'always'
 
@@ -748,6 +768,10 @@ def apply_rules_recursive(cfg: FmtConfig, node_parent: NdSexp) -> None:
                             node_parent.index_wrap_hint = min(node_parent.index_wrap_hint, hint_docstring)
 
                     if (hint_group := hints.get('group')) is not None:
+                        # NOTE: an invalid group (not two integers, starting before the first node
+                        # or with fewer than one node) can fail an assert or divide by zero.
+                        # In practice this only happens with hand written hints, since the input is invalid,
+                        # don't attempt to handle it.
                         assert isinstance(hint_group, list) and len(hint_group) == 2
                         group_beg, group_len = hint_group
                         assert isinstance(group_beg, int)
@@ -758,7 +782,7 @@ def apply_rules_recursive(cfg: FmtConfig, node_parent: NdSexp) -> None:
                             # Group not in use.
                             del hints['group']
 
-                    if cfg.use_wrap:
+                    if cfg.use_wrap and not node_parent.wrap_locked:
                         # Process per-argument formatting rules.
                         if use_native:
                             args_hints = hints.get('args_native')
@@ -789,19 +813,11 @@ def apply_rules_recursive(cfg: FmtConfig, node_parent: NdSexp) -> None:
                     with open(LOG_MISSING_DEFS, 'a', encoding='utf-8') as fh:
                         fh.write('Missing: {:s}\n'.format(node.data))
 
-    if wrap_locked:
-        if not node_parent.wrap_locked:
-            node_parent.wrap_locked = True
-            apply_rules_recursive_locked(node_parent)
-    else:
-        for node in node_parent.nodes_only_code:
-            if isinstance(node, NdSexp):
-                apply_rules_recursive(cfg, node)
-            if not use_native:
-                if node.force_newline:
-                    node_parent.force_newline = True
+    for node in node_parent.nodes_only_code:
+        if isinstance(node, NdSexp):
+            apply_rules_recursive(cfg, node)
 
-    if not use_native:
+    if not (use_native or node_parent.wrap_locked):
         node_parent.flush_newlines_from_nodes()
 
 
@@ -1182,10 +1198,10 @@ class NdSexp(Node):
         'wrap_locked',
         # Documentation for hints:
         # - `is_data`: boolean
-        #   When true, treat the the S-expression is data,
+        #   When true, treat the S-expression as data,
         #   don't attempt to evaluate its first symbol as a function call.
         #   This is needed for `let` & `cond` style statements where elements
-        #   where an S-expression doesn't define a function call.
+        #   are S-expressions that don't define a function call.
         'hints',
         'prior_states',
         'fmt_cache',
@@ -1195,12 +1211,11 @@ class NdSexp(Node):
             self,
             lines: tuple[int, int],
             brackets: str,
-            nodes: list[Node] | None = None,
     ):
         self.original_lines = lines
         self.prefix: str = ''
         self.brackets = brackets
-        self.nodes = nodes or []
+        self.nodes: list[Node] = []
         self.index_wrap_hint: int = 1
         self.wrap_all_or_nothing_hint: bool = False
         self.wrap_locked = False
@@ -1253,7 +1268,7 @@ class NdSexp(Node):
 
     def count_recursive(self) -> int:
         '''
-        Return the number of elements within this node (recursively), excluding it's self.
+        Return the number of elements within this node (recursively), excluding itself.
         '''
         count = len(self.nodes)
         for node in self.nodes_only_code:
@@ -1263,7 +1278,7 @@ class NdSexp(Node):
 
     def node_last_for_trailing_parens_test(self) -> Node | None:
         '''
-        Return the node which would have trialing parenthesis written after it or None if it's not a code node
+        Return the node which would have trailing parenthesis written after it or None if it's not a code node
         since a trailing comment for e.g. will never have parenthesis written directly after it.
         '''
         if self.nodes and self.nodes_only_code:
@@ -1289,6 +1304,7 @@ class NdSexp(Node):
                 yield node
                 yield from node.iter_nodes_recursive_only_sexp()
 
+    # NOTE: unused, keep for completeness.
     def iter_nodes_recursive_with_self(self) -> Generator[Node]:
         '''
         Iterate over all nodes recursively, including this node (first).
@@ -1299,6 +1315,7 @@ class NdSexp(Node):
             if isinstance(node, NdSexp):
                 yield from node.iter_nodes_recursive()
 
+    # NOTE: unused, keep for completeness.
     def iter_nodes_recursive_with_self_only_sexp(self) -> Generator[NdSexp]:
         '''
         Iterate over all S-expression nodes recursively, including this node (first).
@@ -1375,21 +1392,25 @@ class NdSexp(Node):
 
     def newline_state_set(self, state: NdSexp_WrapState) -> None:
         '''
-        set the wrapped state of this S-expressions nodes.
+        Set the wrapped state of this S-expression's nodes.
         '''
         for data, node in zip(state, self.nodes, strict=True):
             node.force_newline = data
 
-    def calc_nodes_level_next(self, cfg: FmtConfig, level: int) -> Sequence[int]:
+    def calc_nodes_level_next(self, cfg: FmtConfig, level: int) -> NdSexp_LevelNext:
         '''
-        Return a ``self.nodes`` aligned list of next levels.
-        The list may be shorter, in this case the last element should be used
-        for node indices that exceed this lists range.
+        Return the indentation of ``self.nodes`` as:
+        ``(level_next_first, level_next_pre, level_next_post, node_code_index_pre_newline, node_code_index_to_indent)``
+
+        A node with up to ``node_code_index_pre_newline`` code nodes before it is indented by ``level_next_first``,
+        then up to ``node_code_index_to_indent`` by ``level_next_pre`` and by ``level_next_post`` after that,
+        see ``iter_nodes_only_sexp_with_level_next``.
         '''
         if not cfg.style.use_native or cfg.fill_column == 0:
             if level == -1:
-                return [0]
-            return [level + 2]
+                return (0, 0, 0, 0, 0)
+            level_next = level + 2
+            return (level_next, level_next, level_next, 0, 0)
         if self.wrap_locked:
             # Support formatting such as:
             #    '(choice (const :tag "Foo" test)
@@ -1399,9 +1420,11 @@ class NdSexp(Node):
             if (len(self.nodes_only_code) > 1) and isinstance(self.nodes_only_code[0], NdSymbol):
                 if self.nodes_only_code[0].force_newline is False:
                     if self.nodes_only_code[1].force_newline is False:
-                        return [level + len(self.prefix) + len(self.nodes_only_code[0].data) + 2]
+                        level_next = level + len(self.prefix) + len(self.nodes_only_code[0].data) + 2
+                        return (level_next, level_next, level_next, 0, 0)
 
-            return [level + 1 + len(self.prefix)]
+            level_next = level + 1 + len(self.prefix)
+            return (level_next, level_next, level_next, 0, 0)
 
         # The complex 'native' case.
         node_code_index_pre_newline = 0
@@ -1529,8 +1552,6 @@ class NdSexp(Node):
                                 level_next_pre = level_next_base + 2
                                 level_next_post = level_next_base + 2
 
-        node_code_index = 0
-        node_code_index_next = 0
         if indent is not None:
             assert isinstance(indent, int)
             node_code_index_to_indent = indent
@@ -1538,24 +1559,38 @@ class NdSexp(Node):
             # Never use 'level_next_post', when no indent, everything is 'pre'.
             node_code_index_to_indent = len(self.nodes_only_code) + 1
 
-        level_next_data = []
+        return (
+            level_next_first,
+            level_next_pre,
+            level_next_post,
+            node_code_index_pre_newline,
+            node_code_index_to_indent,
+        )
+
+    def iter_nodes_only_sexp_with_level_next(self, cfg: FmtConfig, level: int) -> Generator[tuple[NdSexp, int]]:
+        '''
+        Iterate over the S-expressions in ``self.nodes`` with their indentation.
+        '''
+        (
+            level_next_first,
+            level_next_pre,
+            level_next_post,
+            node_code_index_pre_newline,
+            node_code_index_to_indent,
+        ) = self.calc_nodes_level_next(cfg, level)
+
+        # The number of code nodes before `node`, see `calc_nodes_level_next`.
+        node_code_index = 0
         for node in self.nodes:
-            node_code_index = node_code_index_next
-            if node_code_index <= node_code_index_pre_newline:
-                level_next_data.append(level_next_first)
-            elif node_code_index <= node_code_index_to_indent:
-                level_next_data.append(level_next_pre)
-            else:
-                level_next_data.append(level_next_post)
-                # All future elements will use this value.
-                break
-
+            if isinstance(node, NdSexp):
+                if node_code_index <= node_code_index_pre_newline:
+                    yield node, level_next_first
+                elif node_code_index <= node_code_index_to_indent:
+                    yield node, level_next_pre
+                else:
+                    yield node, level_next_post
             if isinstance(node, NODE_CODE_TYPES):
-                node_code_index_next = node_code_index + 1
-            else:
-                node_code_index_next = node_code_index
-
-        return level_next_data
+                node_code_index += 1
 
     def flush_newlines_from_nodes(self) -> bool:
         '''
@@ -1573,7 +1608,7 @@ class NdSexp(Node):
 
     def flush_newlines_from_nodes_for_native(self) -> bool:
         '''
-        Ensure some kinds of expressions are wrapped onto new files.
+        Ensure some kinds of expressions are wrapped onto new lines.
         '''
         # A multi-line S-expression must always wrap onto the next line. e.g:
         #
@@ -1613,6 +1648,8 @@ class NdSexp(Node):
         '''
         Run ``flush_newlines_from_nodes_for_native`` recursively.
         '''
+        assert self.wrap_locked is False
+
         i_min = 1 if self.hints.get('is_data') else 2
         changed = False
         for i, node in enumerate(self.nodes_only_code):
@@ -1622,7 +1659,8 @@ class NdSexp(Node):
                 # if not self.force_newline:
                 #     self.force_newline = True
             if isinstance(node, NdSexp):
-                changed |= node.flush_newlines_from_nodes_for_native_recursive()
+                if not node.wrap_locked:
+                    changed |= node.flush_newlines_from_nodes_for_native_recursive()
         return changed
 
     def flush_newlines_from_nodes_recursive(self) -> bool:
@@ -1630,6 +1668,11 @@ class NdSexp(Node):
         Flush new-lines from children to parents.
         '''
         # `assert not cfg.use_native` # If we have `cfg`.
+
+        # Keep locked nodes as-is, as `fmt_solver_newline_constraints_apply_recursive` does.
+        if self.wrap_locked:
+            return False
+
         changed = False
         for node in self.nodes_only_code:
             if node.force_newline:
@@ -1666,17 +1709,17 @@ class NdSexp(Node):
         '''
         Perform final operations after parsing.
         '''
-        # Connect: ' (  to '(
+        # Connect: ' (  to '(  and: ' "  to '"
         if len(self.nodes) > 1:
             has_merge_prefix = False
             # The first check compares with its parent, but it's a NOOP.
             # As we need the types to be different anyway.
-            node_prev = self
+            node_prev: Node = self
             for node in self.nodes:
-                if isinstance(node, NdSexp):
+                if isinstance(node, (NdSexp, NdString)):
                     if isinstance(node_prev, NdSymbol):
                         # Some macros use `#foo(a(b(c)))` which need to be connected.
-                        if is_prefix_symbol(node_prev.data):
+                        if is_prefix_symbol(node_prev.data, node_prev.is_connected):
                             node.prefix = node_prev.data
                             # Mark for removal.
                             node_prev.data = ''
@@ -1709,7 +1752,7 @@ class NdSexp(Node):
         i = len(self.nodes) - 1
 
         count = 0
-        while i > 1:
+        while i >= 0:
             node = self.nodes[i]
             if isinstance(node, NdWs):
                 if count == cfg.empty_lines:
@@ -1873,7 +1916,7 @@ class NdSexp(Node):
             calc_score: bool,
     ) -> int:
         '''
-        Us ``calc_score`` to select between calculating the score or a binary check.
+        Use ``calc_score`` to select between calculating the score or a binary check.
         Where 1 exceeds the width and 0 doesn't.
         '''
         if calc_score:
@@ -1966,11 +2009,25 @@ class NdSexp(Node):
 
         node_prev_is_multiline = False
 
-        level_next_data = self.calc_nodes_level_next(ctx.cfg, level)
+        (
+            level_next_first,
+            level_next_pre,
+            level_next_post,
+            node_code_index_pre_newline,
+            node_code_index_to_indent,
+        ) = self.calc_nodes_level_next(ctx.cfg, level)
 
-        level_next_data_last = len(level_next_data) - 1
-        for i, node in enumerate(self.nodes):
-            level_next = level_next_data[min(i, level_next_data_last)]
+        # The number of code nodes before `node`, see `calc_nodes_level_next`.
+        node_code_index = 0
+        for node in self.nodes:
+            if node_code_index <= node_code_index_pre_newline:
+                level_next = level_next_first
+            elif node_code_index <= node_code_index_to_indent:
+                level_next = level_next_pre
+            else:
+                level_next = level_next_post
+            if isinstance(node, NODE_CODE_TYPES):
+                node_code_index += 1
 
             if test:
                 # Use only for testing.
@@ -2073,17 +2130,14 @@ def fmt_solver_fill_column_wrap_relaxed(
     # First be relaxed, then again if it fails.
     if node_parent.fmt_check_exceeds_column_max(cfg, level, trailing_parens):
 
-        if cfg.fill_column != 0:
-            if not node_parent.wrap_all_or_nothing_hint:
-                state_init = node_parent.newline_state_get()
+        state_init = None if node_parent.wrap_all_or_nothing_hint else node_parent.newline_state_get()
 
         apply_relaxed_wrap(node_parent, cfg.style)
 
-        if cfg.fill_column != 0:
-            if not node_parent.wrap_all_or_nothing_hint:
-                state_test = node_parent.newline_state_get()
-                if state_init != state_test:
-                    node_parent.prior_states.append(state_init)
+        if state_init is not None:
+            state_test = node_parent.newline_state_get()
+            if state_init != state_test:
+                node_parent.prior_states.append(state_init)
 
         if not cfg.style.use_native:
             node_parent.force_newline = True
@@ -2118,7 +2172,7 @@ def fmt_solver_fill_column_wrap_each_argument(
     )
 
     if score_init:
-        # Don't attempt the wrap the first item,
+        # Don't attempt to wrap the first item,
         # as this will simply push it onto the line below.
         #
         # This:
@@ -2165,7 +2219,7 @@ def fmt_solver_fill_column_wrap_each_argument(
 
                         # When the break was added before `node_parent.index_wrap_hint`,
                         # wrap everything so there are no breaks added in random locations
-                        # that might seems significant.
+                        # that might seem significant.
                         if i < node_parent.index_wrap_hint:
                             for j in range(1, i):
                                 node_iter = node_parent.nodes_only_code[j]
@@ -2239,20 +2293,16 @@ def fmt_solver_fill_column_wrap_recursive(
 
     node_trailing_parens = node_parent.node_last_for_trailing_parens_test()
 
-    level_next_data = node_parent.calc_nodes_level_next(cfg, level)
-    level_next_data_last = len(level_next_data) - 1
-    for i, node in enumerate(node_parent.nodes):
-        if isinstance(node, NdSexp):
-            level_next = level_next_data[min(i, level_next_data_last)]
-            fmt_solver_fill_column_wrap_recursive(
-                cfg,
-                node,
-                level_next,
-                trailing_parens + 1 if node is node_trailing_parens else 0,
-            )
-            if not cfg.style.use_native:
-                if node.force_newline:
-                    node_parent.force_newline = True
+    for node, level_next in node_parent.iter_nodes_only_sexp_with_level_next(cfg, level):
+        fmt_solver_fill_column_wrap_recursive(
+            cfg,
+            node,
+            level_next,
+            trailing_parens + 1 if node is node_trailing_parens else 0,
+        )
+        if not cfg.style.use_native:
+            if node.force_newline:
+                node_parent.force_newline = True
 
     if cfg.fill_column != 0:
         state_init = node_parent.newline_state_get()
@@ -2341,8 +2391,7 @@ def fmt_solver_fill_column_unwrap_aggressive(
                 return True
 
             # Restore the initial state.
-            # TODO: Python 3.10 `strict=True`.
-            for node, state in zip(nodes_recursive, states_recursive_curr):
+            for node, state in zip(nodes_recursive, states_recursive_curr, strict=True):
                 node.newline_state_set(state)
 
     return False
@@ -2361,9 +2410,9 @@ def fmt_solver_fill_column_unwrap_test_state(
         state_test: NdSexp_WrapState,
 ) -> int | None:
     '''
-    Set the line wrapping state to  ``state_test``, if it doesn't exceed the fill column,
+    Set the line wrapping state to ``state_test``, if it doesn't exceed the fill column,
     use it and return the new score,
-    otherwise restore ``state_curr`` and return none.
+    otherwise restore ``state_curr`` and return None.
 
     NOTE: ``node_parent`` may not be the direct parent of this node,
     there may be many levels of nesting between them.
@@ -2395,10 +2444,8 @@ def fmt_solver_fill_column_unwrap_test_state(
         calc_score=(parent_score_curr != 0),
     )
     if parent_score_test <= parent_score_curr:
-        parent_score_curr = parent_score_test
-        state_curr = state_test
         # The most ambitious (early) states are first, no need to try others.
-        return parent_score_curr
+        return parent_score_test
 
     # This state was unsuccessful, don't attempt to test it again.
     state_visit.add(state_test)
@@ -2451,7 +2498,7 @@ def fmt_solver_fill_column_unwrap_test_state_permutations(
     state_init = node.prior_states[0]
 
     # Generate additional unwrapped states on the fly.
-    # This is done so arguments that each onto their own line can have single line wrapped versions,
+    # This is done so arguments that are each on their own line can have single line wrapped versions,
     # e.g:
     #
     #    (function-call
@@ -2470,7 +2517,7 @@ def fmt_solver_fill_column_unwrap_test_state_permutations(
     #                   d e)
     #
     # Finally (if all else fails), attempt moving all arguments onto the previous line.
-    # This is typically only done when each argument it's self is very long, otherwise
+    # This is typically only done when each argument itself is very long, otherwise
     # they will normally fit onto a single line.
     #
     #    (function-call a
@@ -2534,14 +2581,9 @@ def fmt_solver_fill_column_unwrap_test_state_permutations(
                 if parent_score_test is not None:
                     return parent_score_test
 
-                state_gen[1] = False
-            state_gen[index_wrap_hint] = False
-
         if (
                 # It only makes sense to run this logic if there are multiple arguments to deal with.
                 (len(state_curr) > 2) and
-                # All arguments were wrapped onto separate lines.
-                (False not in state_curr[1:]) and
                 # We never want to move comments or white-space around,
                 # any other line may include comments or blank lines.
                 isinstance(node.nodes[0], NODE_CODE_TYPES) and
@@ -2595,7 +2637,7 @@ def fmt_solver_fill_column_unwrap_recursive(
     In some cases this is useful because:
 
     - A nested S-expression is wrapped to fit.
-    - On of the S-expressions containing it is later wrapped onto multiple lines (de-indenting in some cases).
+    - One of the S-expressions containing it is later wrapped onto multiple lines (de-indenting in some cases).
     - There is no longer a need for the original nested S-expression to be wrapped.
 
     In this case it makes sense to set the wrapping to previously known valid states.
@@ -2612,21 +2654,14 @@ def fmt_solver_fill_column_unwrap_recursive(
 
     node_trailing_parens = node_parent.node_last_for_trailing_parens_test()
 
-    level_next_data = node_parent.calc_nodes_level_next(cfg, level)
-    level_next_data_last = len(level_next_data) - 1
-    for i, node in enumerate(node_parent.nodes):
-        if isinstance(node, NdSexp):
-            level_next = level_next_data[min(i, level_next_data_last)]
-            fmt_solver_fill_column_unwrap_recursive(
-                cfg,
-                node,
-                level_next,
-                trailing_parens + 1 if node is node_trailing_parens else 0,
-                visited,
-            )
-            if not cfg.style.use_native:
-                if node.force_newline:
-                    node_parent.force_newline = True
+    for node, level_next in node_parent.iter_nodes_only_sexp_with_level_next(cfg, level):
+        fmt_solver_fill_column_unwrap_recursive(
+            cfg,
+            node,
+            level_next,
+            trailing_parens + 1 if node is node_trailing_parens else 0,
+            visited,
+        )
 
     # If this isn't a newline, let a parent node handle it
     # otherwise leading nodes won't be included.
@@ -2675,7 +2710,7 @@ def fmt_solver_newline_constraints_apply(
         check_parent_multiline: bool,
 ) -> bool:
     '''
-    Add newlines based on constraints (untreated to the fill-column).
+    Add newlines based on constraints (unrelated to the fill-column).
     Return true when a change was made.
     '''
     use_native = cfg.style.use_native
@@ -2745,9 +2780,8 @@ def fmt_solver_newline_constraints_apply(
                     #         isinstance(node_prev_prev, NdSymbol) and
                     #         node_prev_prev.data.startswith(':')
                     # ):
-                    if not node.force_newline:
-                        node.force_newline = True
-                        changed = True
+                    node.force_newline = True
+                    changed = True
 
             # node_prev = node
 
@@ -2812,8 +2846,9 @@ def fmt_solver_for_root_node(cfg: FmtConfig, node: NdSexp) -> None:
     if cfg.style.use_native and cfg.fill_column != 0:
         fmt_solver_fill_column_unwrap_recursive(cfg, node, 0, 0, set())
     if USE_PARANOID_ASSERT:
-        if node.flush_newlines_from_nodes_for_native_recursive():
-            raise RuntimeError('this should be maintained while unwrapping!')
+        if not node.wrap_locked:
+            if node.flush_newlines_from_nodes_for_native_recursive():
+                raise RuntimeError('this should be maintained while unwrapping!')
 
 
 def fmt_solver_for_root_node_multiprocessing(cfg: FmtConfig, node_group: Sequence[NdSexp]) -> Sequence[str]:
@@ -2821,10 +2856,12 @@ def fmt_solver_for_root_node_multiprocessing(cfg: FmtConfig, node_group: Sequenc
     A version of ``fmt_solver_for_root_node`` which supports multi-processing.
     '''
     result_group = []
-    ctx = FmtWriteCtx(cfg)
     for node in node_group:
         fmt_solver_for_root_node(cfg, node)
         data: list[str] = []
+        # Each top-level node starts on its own line, a context shared between nodes
+        # would carry over the column from the previous node.
+        ctx = FmtWriteCtx(cfg)
         node.fmt(ctx, data.append, 0)
         result_group.append(''.join(data))
         del data
@@ -2851,7 +2888,7 @@ class NdWs(Node):
         )
 
     def calc_force_newline(self, style: FmtStyle) -> None:
-        # False because this forces it's own newline
+        # This forces its own newline.
         self.force_newline = True
 
     def fmt(
@@ -2914,15 +2951,18 @@ class NdString(Node):
     A string literal.
     '''
     __slots__ = (
+        'prefix',
         'data',
         'lines',
     )
 
+    prefix: str
     data: str
     lines: int
 
     def __init__(self, lines: tuple[int, int], data: str):
         self.original_lines = lines
+        self.prefix = ''
         self.data = data
         # self.lines = self.data.count('\n')
 
@@ -2930,9 +2970,10 @@ class NdString(Node):
         self.lines = lines[1] - lines[0]
 
     def __repr__(self) -> str:
-        return '{:s}({:s} \'{:s}\')'.format(
+        return '{:s}({:s} prefix=\'{:s}\' \'{:s}\')'.format(
             self.__class__.__name__,
             Node.__repr__(self),
+            self.prefix,
             self.data,
         )
 
@@ -2950,6 +2991,9 @@ class NdString(Node):
             *,
             test: bool = False,
     ) -> None:
+        if self.prefix:
+            write_fn(self.prefix)
+            ctx.column += len(self.prefix)
         write_fn('"')
         write_fn(self.data)
         write_fn('"')
@@ -2970,13 +3014,17 @@ class NdSymbol(Node):
     '''
     __slots__ = (
         'data',
+        'is_connected',
     )
 
     data: str
+    # True when an S-expression or string directly follows this symbol.
+    is_connected: bool
 
-    def __init__(self, line: int, data: str):
+    def __init__(self, line: int, data: str, is_connected: bool):
         self.original_lines = line, line
         self.data = data
+        self.is_connected = is_connected
 
     def __repr__(self) -> str:
         return '{:s}({:s} data=\'{:s}\')'.format(
@@ -3073,15 +3121,20 @@ def parse_file(fh: TextIO) -> tuple[str, NdSexp]:
     first_line_unparsed = ''
     c_peek: str | None = fh.read(1)
     if c_peek == '#':
-        first_line_chars = [c_peek]
+        if (c_next := fh.read(1)) == '!':
+            first_line_chars = [c_peek, c_next]
+            while c := fh.read(1):
+                first_line_chars.append(c)
+                if c == '\n':
+                    line += 1
+                    break
+            first_line_unparsed = ''.join(first_line_chars)
+            del first_line_chars
+        else:
+            # Not a shebang (`#s(..)` for e.g.), parse both characters as any others.
+            fh = StringIO(c_peek + c_next + fh.read())
         c_peek = None
-        while c := fh.read(1):
-            first_line_chars.append(c)
-            if c == '\n':
-                line += 1
-                break
-        first_line_unparsed = ''.join(first_line_chars)
-        del first_line_chars
+        del c_next
 
     while c := c_peek or fh.read(1):
         c_peek = None
@@ -3104,7 +3157,9 @@ def parse_file(fh: TextIO) -> tuple[str, NdSexp]:
                 node = sexp_ctx.pop()
                 if node.brackets[0] != '(':
                     raise FmtException(
-                        'closing bracket "{:s}" line {:d}, unmatched bracket types, expected ")"'.format(c, line)
+                        'closing bracket "{:s}" line {:d}, unmatched bracket types, expected "{:s}"'.format(
+                            c, line, node.brackets[1],
+                        )
                     )
                 if node.original_lines[1] != line:
                     node.original_lines = node.original_lines[0], line
@@ -3117,7 +3172,9 @@ def parse_file(fh: TextIO) -> tuple[str, NdSexp]:
                 node = sexp_ctx.pop()
                 if node.brackets[0] != '[':
                     raise FmtException(
-                        'closing bracket "{:s}" line {:d}, unmatched bracket types, expected "]"'.format(c, line)
+                        'closing bracket "{:s}" line {:d}, unmatched bracket types, expected "{:s}"'.format(
+                            c, line, node.brackets[1],
+                        )
                     )
                 if node.original_lines[1] != line:
                     node.original_lines = node.original_lines[0], line
@@ -3222,7 +3279,7 @@ def parse_file(fh: TextIO) -> tuple[str, NdSexp]:
                             text = text + c_peek
                             c_peek = None
 
-                sexp_ctx[sexp_level].nodes.append(NdSymbol(line, text))
+                sexp_ctx[sexp_level].nodes.append(NdSymbol(line, text, c_peek in {'(', '[', '"'}))
                 del is_slash
                 line_has_contents = True
 
@@ -3357,14 +3414,14 @@ def format_file(
     # If so, this will disable the settings such as lexical binding.
     # The intention of re-formatting is not to make any functional changes,
     # so it's important to add the blank line back.
-    starts_with_bank_line = False
+    starts_with_blank_line = False
     if root.nodes:
         if isinstance(root.nodes[0], NdWs):
-            starts_with_bank_line = True
+            starts_with_blank_line = True
 
     root.finalize_style(cfg)
 
-    if starts_with_bank_line:
+    if starts_with_blank_line:
         # Add back the blank line.
         root.nodes.insert(0, NdWs(0))
 
@@ -3387,7 +3444,7 @@ def format_file(
         # Optionally lock content outside the range.
         if line_range is not None:
             for node in root.nodes_only_code:
-                if isinstance(node, NdSexp):
+                if isinstance(node, NdSexp) and not node.wrap_locked:
                     if (
                         # Node begins after the range of interest.
                         node.original_lines[0] > line_range[1] or
@@ -3396,6 +3453,9 @@ def format_file(
                     ):
                         node.wrap_locked = True
                         apply_rules_recursive_locked(node)
+
+        if not cfg.use_quoted:
+            apply_rules_from_quoted(root)
 
         if cfg.use_multiprocessing:
             # Copying this information can be quite slow, prune unused items first.
@@ -3538,7 +3598,7 @@ def argparse_create() -> argparse.ArgumentParser:
         default=2,
         type=int,
         required=False,
-        help='Maximum column width.',
+        help='Maximum number of consecutive blank lines.',
     )
     parser.add_argument(
         '--fmt-line-range',
@@ -3549,9 +3609,9 @@ def argparse_create() -> argparse.ArgumentParser:
         help=(
             'The line range (starting at 1 & inclusive) to format. '
             'Lines outside this range will output syntactically correct but the formatting is undefined. '
-            'Note that this is intended for callers that are only only formatting a sub-region, '
-            'in this case additional processing for anything outside this sub-region can be avoided.'
-            'A value of 0-0 is ignored.'
+            'Note that this is intended for callers that are only formatting a sub-region, '
+            'in this case additional processing for anything outside this sub-region can be avoided. '
+            'A value of 0:0 is ignored.'
         ),
     )
     parser.add_argument(
@@ -3614,7 +3674,7 @@ def main_generate_defs() -> bool:
     A utility to generate definitions from a file without loading it.
     Needed when definitions are requested but the code may not be loaded into emacs.
 
-    As it's not expected that a formatting tool would executed arbitrary (untrusted)
+    As it's not expected that a formatting tool would execute arbitrary (untrusted)
     LISP code. It's necessary to extract definitions of untrusted code so that formatting
     can be correctly performed.
     '''
@@ -3633,7 +3693,9 @@ def main_generate_defs() -> bool:
 
         defs = FmtDefs(fn_arity={})
 
-        with open(file_input, 'r', encoding='utf-8') as fh:
+        # Read as `format_file` does, carriage-returns must not be translated.
+        newline = '\r\n' if (os.name == 'nt') else '\n'
+        with open(file_input, 'r', encoding='utf-8', newline=newline) as fh:
             _, root = parse_file(fh)
 
             parse_local_defs(defs, root)
@@ -3687,7 +3749,6 @@ def main_generate_defs() -> bool:
                         json.dumps(nargs_max),
                         json.dumps(hints),
                     ))
-                fh.write('')
                 fh.write('}\n')  # 'functions'.
                 fh.write('}\n')
 
@@ -3783,7 +3844,7 @@ def main() -> None:
         else:
             defs = defs_orig  # Last iteration, no need to copy.
 
-        # Use the `stderr` to avoid conflicting with `stdout` when it's set.
+        # Not with `--stdout`, where the file name would be mixed with the formatted text.
         if (not args.use_quiet) and (not args.use_stdout):
             sys.stdout.write('{:s}\n'.format(filepath))
 

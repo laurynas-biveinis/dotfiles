@@ -15,8 +15,8 @@
 (put 'elisp-autofmt-format-quoted 'safe-local-variable #'booleanp)
 (put 'elisp-autofmt-empty-line-max 'safe-local-variable #'integerp)
 (put 'elisp-autofmt-load-packages-local 'safe-local-variable #'list-of-strings-p)
-(autoload 'elisp-autofmt-buffer-to-file "elisp-autofmt" "\
-Auto format the current buffer, writing its output to a file.
+(autoload 'elisp-autofmt-buffer-to-file "elisp-autofmt"
+"Auto format the current buffer, writing its output to a file.
 
 This is intended for use by batch processing scripts,
 where loading changes back into the buffer is not important.
@@ -24,26 +24,26 @@ where loading changes back into the buffer is not important.
 Signals when the buffer could not be formatted, a batch Emacs exits
 non-zero so the caller doesn't take the unformatted text for a result.")
 (function-put 'elisp-autofmt-buffer-to-file 'important-return-value 'nil)
-(autoload 'elisp-autofmt-buffer "elisp-autofmt" "\
-Auto format the current buffer." t)
+(autoload 'elisp-autofmt-buffer "elisp-autofmt"
+"Auto format the current buffer." t)
 (function-put 'elisp-autofmt-buffer 'important-return-value 'nil)
-(autoload 'elisp-autofmt-region "elisp-autofmt" "\
-Auto format the active region of the current buffer.
+(autoload 'elisp-autofmt-region "elisp-autofmt"
+"Auto format the active region of the current buffer.
 Optionally use BEG & END, otherwise an active region is required.
 Optionally pass in IS-INTERACTIVE to display a status message from formatting.
 
 (fn &optional BEG END IS-INTERACTIVE)" t)
 (function-put 'elisp-autofmt-region 'important-return-value 'nil)
-(autoload 'elisp-autofmt-region-dwim "elisp-autofmt" "\
-Context sensitive auto formatting of the current buffer.
+(autoload 'elisp-autofmt-region-dwim "elisp-autofmt"
+"Context sensitive auto formatting of the current buffer.
 When there is an active region, this is used,
 otherwise format the surrounding S-expression." t)
 (function-put 'elisp-autofmt-region-dwim 'important-return-value 'nil)
-(autoload 'elisp-autofmt-check-elisp-autofmt-exists "elisp-autofmt" "\
-Return non-nil when `.elisp-autofmt' is found in a parent directory.")
+(autoload 'elisp-autofmt-check-elisp-autofmt-exists "elisp-autofmt"
+"Return non-nil when `.elisp-autofmt' is found in a parent directory.")
 (function-put 'elisp-autofmt-check-elisp-autofmt-exists 'important-return-value 't)
-(autoload 'elisp-autofmt-mode "elisp-autofmt" "\
-Elisp-AutoFMT minor mode.
+(autoload 'elisp-autofmt-mode "elisp-autofmt"
+"Elisp-AutoFMT minor mode.
 
 This is a minor mode.  If called interactively, toggle the
 `Elisp-Autofmt mode' mode.  If the prefix argument is positive, enable

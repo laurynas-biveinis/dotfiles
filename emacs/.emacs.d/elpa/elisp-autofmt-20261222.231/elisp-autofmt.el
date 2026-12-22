@@ -6,8 +6,8 @@
 ;; Author: Campbell Barton <ideasman42@gmail.com>
 
 ;; URL: https://codeberg.org/ideasman42/emacs-elisp-autofmt
-;; Package-Version: 20260810.2354
-;; Package-Revision: be5c48683cef
+;; Package-Version: 20261222.231
+;; Package-Revision: 157f3d319499
 ;; Package-Requires: ((emacs "29.1"))
 
 ;;; Commentary:
@@ -32,11 +32,13 @@
     (defmacro incf (place &optional delta)
       "Increment PLACE by DELTA or 1."
       (declare (debug (gv-place &optional form)))
-      (gv-letplace (getter setter) place (funcall setter `(+ ,getter ,(or delta 1)))))
+      (gv-letplace (getter setter) place
+        (funcall setter `(+ ,getter ,(or delta 1)))))
     (defmacro decf (place &optional delta)
       "Decrement PLACE by DELTA or 1."
       (declare (debug (gv-place &optional form)))
-      (gv-letplace (getter setter) place (funcall setter `(- ,getter ,(or delta 1)))))))
+      (gv-letplace (getter setter) place
+        (funcall setter `(- ,getter ,(or delta 1)))))))
 
 
 ;; ---------------------------------------------------------------------------
@@ -96,6 +98,8 @@ This is intended to be set from file or directory locals and is marked safe."
 ;;;###autoload
 (put 'elisp-autofmt-load-packages-local 'safe-local-variable #'list-of-strings-p)
 
+;; NOTE: this currently has no effect, built-in definitions are only written for functions
+;; written in C, which are never autoloads. Keep it as users may extend it.
 (defcustom elisp-autofmt-ignore-autoload-packages
   (list
    "babel"
@@ -670,6 +674,8 @@ command can write advisory output and still succeed."
 (require 'find-func)
 ;; For `file-loadhist-lookup'.
 (require 'loadhist)
+;; For `help-split-fundoc'.
+(require 'help)
 ;; For `find-lisp-object-file-name'.
 ;; (require 'help-fns)
 
@@ -912,6 +918,62 @@ Signals when FILEPATH cannot be written."
    (t
     nil)))
 
+(defun elisp-autofmt--fn-usage-nargs-min (sym-id)
+  "Return the number of leading required arguments in the usage of SYM-ID.
+The usage is the \"(fn ...)\" line ending the documentation of SYM-ID.
+Return 0 when there is no usage or it can't be read."
+  (declare (important-return-value t))
+  (let* ((doc
+          (ignore-errors
+            (documentation sym-id t)))
+         (usage (and (stringp doc) (help-split-fundoc doc nil 'usage)))
+         (form
+          (and usage
+               (car
+                (ignore-errors
+                  (read-from-string usage)))))
+         (args (and (proper-list-p form) (cdr form)))
+         (n 0))
+    ;; A bare "..." repeats the arguments before it ("PLACE VAL PLACE VAL ..." for e.g.),
+    ;; these may be given zero times, so there is no telling which are required.
+    (unless (memq (intern "...") args)
+      ;; A list (`()' included) is a destructured argument which is required.
+      ;; A vector, a keyword or a name ending with "..." is optional by convention.
+      (while (and args
+                  (let ((arg (car args)))
+                    (or (listp arg)
+                        (and (symbolp arg)
+                             (null (keywordp arg))
+                             (null (string-prefix-p "&" (symbol-name arg)))
+                             (null (string-suffix-p "..." (symbol-name arg)))))))
+        (incf n)
+        (pop args)))
+    n))
+
+(defun elisp-autofmt--fn-arity (sym-id)
+  "Return the arity of SYM-ID as `func-arity' does.
+The minimum is raised when the usage of SYM-ID requires more arguments."
+  (declare (important-return-value t))
+  (let ((arity (func-arity sym-id)))
+    ;; NOTE: `cl-defmacro' compiles a destructured argument into `&rest',
+    ;; so `ert-deftest' (NAME () BODY...) reports one required argument.
+    ;; Only the usage keeps the original arguments.
+    (cond
+     ((eq (cdr arity) 'many)
+      (let ((nargs-min (elisp-autofmt--fn-usage-nargs-min sym-id))
+            (indent (function-get sym-id 'lisp-indent-function t)))
+        ;; A symbol stands for the indent of the function it names (2 for `defun'),
+        ;; matching how the formatter reads it.
+        (when (and indent (symbolp indent))
+          (setq indent (function-get indent 'lisp-indent-function)))
+        ;; The arguments after a numeric indent are the body which may be empty,
+        ;; a usage of "(SPEC FORM BODY)" for e.g. doesn't write it as "BODY...".
+        (when (integerp indent)
+          (setq nargs-min (min nargs-min indent)))
+        (cons (max (car arity) nargs-min) (cdr arity))))
+     (t
+      arity))))
+
 (defun elisp-autofmt--fn-defs-insert (defs include-private)
   "Insert all function from DEFS into the current buffer.
 When INCLUDE-PRIVATE is nil, exclude functions with \"--\" in their names."
@@ -926,7 +988,7 @@ When INCLUDE-PRIVATE is nil, exclude functions with \"--\" in their names."
                 ;; Ignore "--" separators as this is a convention for private names.
                 (when (or include-private (null (string-match-p "--" sym-name)))
                   (elisp-autofmt--cache-api-insert-function-to-file
-                   sym-id sym-ty (func-arity sym-id)))))))))))
+                   sym-id sym-ty (elisp-autofmt--fn-arity sym-id)))))))))))
 
 (defun elisp-autofmt--cache-api-generate-for-builtins (filepath)
   "Generate API cache for built-in output at FILEPATH.
@@ -947,25 +1009,15 @@ Return t, signaling when FILEPATH cannot be written."
                (when (and sym-ty
                           ;; Is it non-interactive?
                           ;; (not (commandp (symbol-function sym-id)))
-                          ;; Is it built-in? (speeds up accessing the file-path which is slow).
-                          (subrp sym-fn)
+                          ;; Is it written in C? Lisp functions are written from
+                          ;; `load-history' below, natively compiled ones are `subrp' too.
+                          (subr-primitive-p sym-fn)
                           (or (null auto-load-pkg)
                               (null
                                (member auto-load-pkg elisp-autofmt-ignore-autoload-packages))))
                  ;; (autoload sym-id)
-
-                 ;; Note that we could check for C-source only using.
-                 ;; (find-lisp-object-file-name sym-id sym-fn)
-
-                 (when t
-                   ;; (eq file 'C-source)
-                   (elisp-autofmt--cache-api-insert-function-to-file
-                    sym-id sym-ty
-                    (cond
-                     ((subrp sym-fn)
-                      (subr-arity sym-fn))
-                     (t
-                      (func-arity sym-id)))))))))))
+                 (elisp-autofmt--cache-api-insert-function-to-file
+                  sym-id sym-ty (subr-arity sym-fn))))))))
 
       ;; Inline built-in packages:
       ;; This avoids the hassles of having to hand maintain a list of built-in packages.
