@@ -8,6 +8,7 @@
 
 (require 'cl-lib)
 (require 'ert)
+(require 'ert-x)
 
 ;; Stub unavailable mu4e features while loading `my-lib', then remove them so
 ;; later tests cannot use the stubs.
@@ -350,6 +351,13 @@ than a no-op.  The `@waitingfor' tag is how the task is found at all; the
 other load-bearing properties come with
 `dotfiles--lib-test-order-file-org-decoys'.")
 
+(defconst dotfiles--lib-test-order-file-org-same-date
+  (concat dotfiles--lib-test-order-file-org-task "\
+** TODO Iš teststore 2026-08-17 67890 užsakymo :@waitingfor:
+** TODO After
+")
+  "Like `dotfiles--lib-test-order-file-org', with two orders on one date.")
+
 (defconst dotfiles--lib-test-order-file-org-id-only
   (concat dotfiles--lib-test-order-file-org-decoys "\
 ** TODO Iš teststore 12345 užsakymo :@waitingfor:
@@ -616,11 +624,11 @@ an active region spanning the decoy entries before BODY runs, with
   "Move point to the heading of the entry whose subtree holds MSGID's link.
 The current buffer must be the visited order file.  Assert first that its fold
 state matches FOLDED, probing the \"Decoy\" heading, which no order entry point
-edits: both order helpers get their fold from `org-startup-folded', which `org'
+edits: the order helpers get their fold from `org-startup-folded', which `org'
 applies on visiting and which two separate switches can suppress, so without
 this the folded runs would silently degrade into duplicates of the unfolded ones
 and still pass.
-Then assert MSGID's link occurs exactly once: both entry points are idempotent,
+Then assert MSGID's link occurs exactly once: all entry points are idempotent,
 and nothing in the returned plists can see a duplicate, which sits in the same
 subtree as the original.
 Finally assert the entry the link landed under carries FOLDED's fold state too
@@ -684,22 +692,58 @@ entry under \"Tasks\"."
                              (org-back-to-heading t)
                              (org-get-heading t t t t))))))))
 
-;; The finder is driven directly here, and with a date key: both entry points
-;; pass an order ID, so this is the only coverage of the other key kind its
-;; docstring documents.  Direct rather than through an entry point because
-;; `dotfiles--mu4e-complete-order-task' documents KEY as an order ID, and a
-;; file-backed fixture rather than `with-temp-buffer' because `org-map-entries'
-;; with scope `file' resolves the scope from `buffer-file-name' and silently
-;; scans nothing without one.
-(ert-deftest dotfiles--store-find-order-task-by-date-test ()
+(ert-deftest dotfiles--store-file-order-link-by-date-test ()
   (dotfiles--lib-test-with-order-org-file
-      (dotfiles--lib-test-order-file-org-date-key nil nil)
-    (with-current-buffer (find-file-noselect file)
-      (let ((task (dotfiles--store-find-order-task "teststore" "2026-08-17")))
-        (should (markerp task))
-        (goto-char task)
-        (should (equal (org-get-heading t t t t)
-                       "Iš teststore 2026-08-17 67890 užsakymo"))))))
+      (dotfiles--lib-test-order-file-org-date-key t t)
+    (dotfiles--store-file-order-link
+     file "teststore" (list :message-id msgid) "2026-08-17")
+    (with-current-buffer (find-buffer-visiting file)
+      (should-not (buffer-modified-p))
+      (should (equal (dotfiles--lib-test-goto-order-link t msgid)
+                     "Iš teststore 2026-08-17 67890 užsakymo"))
+      (should (equal (org-entry-get nil "SCHEDULED") "<2026-08-15 Sat>")))
+    (with-temp-buffer
+      (insert-file-contents file)
+      (let ((case-fold-search nil))
+        (should (search-forward
+                 (concat "[[mu4e:msgid:old@example.com][Old]]\n"
+                         "[[mu4e:msgid:new@example.com][New]]\n")
+                 nil t))))))
+
+(ert-deftest dotfiles--store-file-order-link-skips-already-filed-link-test ()
+  (dotfiles--lib-test-with-order-org-file
+      (dotfiles--lib-test-order-file-org-linked nil nil)
+    (ert-with-message-capture messages
+      (dotfiles--store-file-order-link
+       file "teststore" (list :message-id msgid) "12345")
+      (should (string-match-p "teststore order link already filed: 12345"
+                              messages)))
+    (with-current-buffer (find-buffer-visiting file)
+      (should (equal (buffer-string)
+                     dotfiles--lib-test-order-file-org-linked)))))
+
+(defun dotfiles--lib-test-should-reject-order-link (text message)
+  "Assert filing a link by order date in TEXT signals MESSAGE and edits nothing."
+  (dotfiles--lib-test-with-order-org-file (text nil nil)
+    (should (equal
+             (cadr (should-error
+                    (dotfiles--store-file-order-link
+                     file "teststore" (list :message-id msgid) "2026-08-17")
+                    :type 'user-error))
+             message))
+    (with-current-buffer (find-buffer-visiting file)
+      (should-not (buffer-modified-p))
+      (should (equal (buffer-string) text)))))
+
+(ert-deftest dotfiles--store-file-order-link-without-order-task-test ()
+  (dotfiles--lib-test-should-reject-order-link
+   dotfiles--lib-test-order-file-org-no-task
+   "No teststore order task found for 2026-08-17"))
+
+(ert-deftest dotfiles--store-file-order-link-ambiguous-date-test ()
+  (dotfiles--lib-test-should-reject-order-link
+   dotfiles--lib-test-order-file-org-same-date
+   "Multiple teststore order tasks found for 2026-08-17"))
 
 (defconst dotfiles--lib-test-order-filed-result
   `(:heading ,dotfiles--lib-test-order-task-heading
@@ -3298,8 +3342,6 @@ parse and accept the keyword.")
                   :text dotfiles--lib-test-order-file-org-rival-tasks)
                  dotfiles--lib-test-complete-order-done-result)))
 
-;; The completion half of the idempotency contract; see
-;; `dotfiles--store-file-order-email-skips-already-filed-link-test'.
 (ert-deftest dotfiles--mu4e-complete-order-task-skips-already-filed-link-test ()
   (should (equal (dotfiles--lib-test-complete-order-run
                   :text dotfiles--lib-test-order-file-org-linked)

@@ -707,14 +707,31 @@ other whitespace would re-tokenize ORDER-DATE and break the date-keyed lookup."
       (format "Iš %s %s %s užsakymo" store order-date order-id)
     (format "Iš %s %s užsakymo" store order-id)))
 
+(defun dotfiles--store-order-task-positions (store key)
+  "Return positions of STORE @waitingfor order tasks containing KEY, in order.
+KEY is an order ID or an order date.  Search the current buffer for @waitingfor
+\"Iš STORE ... užsakymo\" headings whose title carries KEY as a whole
+space-delimited token.  Anchoring to that title shape, matching
+case-sensitively, and requiring a whole token keep a bare order date from
+latching onto an unrelated dated task, and one order ID from matching another
+that merely contains it as a substring."
+  (declare (ftype (function (string string) list))
+           (important-return-value t))
+  (let ((heading-rx (concat "\\`Iš " (regexp-quote store) " .*užsakymo\\'")))
+    (delq nil
+          (org-map-entries
+           (lambda ()
+             (let ((heading (org-get-heading t t t t)))
+               (and (let ((case-fold-search nil))
+                      (string-match-p heading-rx heading))
+                    (member key (split-string heading))
+                    (point))))
+           (concat "+" (org-autotask-list-tag org-autotask-waitingfor))
+           'file))))
+
 (defun dotfiles--store-find-order-task (store key)
-  "Return a marker at the STORE @waitingfor order task containing KEY.
-KEY is an order ID or an order date.  Search the current buffer for the first
-@waitingfor \"Iš STORE ... užsakymo\" heading whose title carries KEY as a whole
-space-delimited token, and return a marker at it, or nil.  Anchoring to that
-title shape, matching case-sensitively, and requiring a whole token keep a bare
-order date from latching onto an unrelated dated task, and one order ID from
-matching another that merely contains it as a substring.
+  "Return a marker at the first STORE @waitingfor order task containing KEY.
+Return nil when `dotfiles--store-order-task-positions' finds none.
 
 Signal a `user-error' when KEY is not itself a single whitespace-free token.
 No heading token can match such a KEY, so a caller that created a task for it
@@ -729,17 +746,8 @@ beginning of line.  The caller owns the marker and releases it with
   (declare (ftype (function (string string) (or null marker)))
            (important-return-value t))
   (dotfiles--store-check-order-token store "key" key)
-  (let ((heading-rx (concat "\\`Iš " (regexp-quote store) " .*užsakymo\\'")))
-    (catch 'found
-      (org-map-entries
-       (lambda ()
-         (let ((heading (org-get-heading t t t t)))
-           (when (and (let ((case-fold-search nil))
-                        (string-match-p heading-rx heading))
-                      (member key (split-string heading)))
-             (throw 'found (copy-marker (point) t)))))
-       (concat "+" (org-autotask-list-tag org-autotask-waitingfor)) 'file)
-      nil)))
+  (when-let* ((position (car (dotfiles--store-order-task-positions store key))))
+    (copy-marker position t)))
 
 (defmacro dotfiles--with-store-order-task (org-file store msg key &rest body)
   "Run BODY on ORG-FILE's @waitingfor STORE order task for KEY, then save it.
@@ -765,6 +773,16 @@ within."
             ;; from a cleanup form and replace BODY's own error.
             (when task (set-marker task nil)))))
        (save-buffer))))
+
+(defun dotfiles--store-append-order-link (task store key link msgid)
+  "Append LINK to STORE order TASK, or report that it already links to MSGID.
+KEY identifies the order in that report."
+  (declare (ftype (function (marker string string string string) t)))
+  (goto-char task)
+  ;; Append at the end of the subtree, past any SCHEDULED line, so an active
+  ;; clock cannot misplace the link into the clocked-in entry.
+  (unless (dotfiles--org-append-mu4e-link link msgid)
+    (message "%s order link already filed: %s" store key)))
 
 (defun dotfiles--store-file-order-email (org-file store msg order-id order-date
                                                   delivery-date)
@@ -818,14 +836,21 @@ the link only when the task's subtree does not already hold MSG's message-id."
       (goto-char task)
       (let ((org-loop-over-headlines-in-active-region nil))
         (org-schedule nil delivery-date)))
-    ;; Re-anchor before the append: point can have drifted since the reschedule,
-    ;; and when the task was found but the title edit did not run, nothing above
-    ;; has put point on it at all.
-    (goto-char task)
-    ;; Append at the end of the subtree, past any SCHEDULED line, so an active
-    ;; clock cannot misplace the link into the clocked-in entry.
-    (unless (dotfiles--org-append-mu4e-link link msgid)
-      (message "%s link already filed: %s" store order-id))))
+    (dotfiles--store-append-order-link task store order-id link msgid)))
+
+(defun dotfiles--store-file-order-link (org-file store msg key)
+  "File a link to MSG in an existing STORE order task in ORG-FILE.
+Find the @waitingfor task by KEY, an order date or ID.  Signal a `user-error'
+if KEY is not a single whitespace-free token, or if no task or several tasks
+match.  Append the link only if the task's subtree does not already contain
+MSG's message-id."
+  (declare (ftype (function (string string list string) t)))
+  (dotfiles--with-store-order-task org-file store msg key
+    (unless task
+      (user-error "No %s order task found for %s" store key))
+    (when (cdr (dotfiles--store-order-task-positions store key))
+      (user-error "Multiple %s order tasks found for %s" store key))
+    (dotfiles--store-append-order-link task store key link msgid)))
 
 (defun dotfiles--store-order-subtree (task)
   "Return TASK's complete subtree text without properties."
@@ -1946,8 +1971,7 @@ back before the error escapes."
         ;; Keep the early check so a known same-file destination cannot even
         ;; add the mail link.  The plan is recomputed after the transition.
         (dotfiles--store-order-archive-file task source-file store key)
-        (unless (dotfiles--org-append-mu4e-link link msgid)
-          (message "%s order link already filed: %s" store key))
+        (dotfiles--store-append-order-link task store key link msgid)
         (let ((prompt-subtree (dotfiles--store-order-subtree task))
               (prompt-end
                (save-excursion
