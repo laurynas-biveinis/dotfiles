@@ -26,20 +26,6 @@
       completions-format 'vertical
       minibuffer-visible-completions t)
 
-;;; Integration with `projectile'
-
-;; Make `projectile' minibuffer completions confirm inputs that were not from
-;; the valid completion alternative set
-
-(defun dotfiles--completion-confirm (orig-fun &rest args)
-  "Make minibuffer completion for (ORIG-FUN ARGS) confirm non-valid completion."
-  (declare (ftype (function (function &rest t) t))
-           (important-return-value t))
-  (let ((minibuffer-completion-confirm 'confirm))
-    (apply orig-fun args)))
-
-(advice-add 'projectile-completing-read :around #'dotfiles--completion-confirm)
-
 ;;; Integration with `org-roam'
 
 ;; Make `org-roam' node completion case-insensitive
