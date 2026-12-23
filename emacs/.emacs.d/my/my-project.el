@@ -234,6 +234,66 @@ remote branch already deleted."
 
 (define-key projectile-command-map "y" #'kill-buffers-rm-worktree)
 
+;;; Sibling worktree creation, bound in `magit-worktree'
+
+(require 'magit)
+(require 'org-autotask)
+
+(defun dotfiles--read-non-existing-branch-name (prompt)
+  "Read an unused local branch name with PROMPT."
+  (let ((branch (magit-read-string-ns (concat prompt " named"))))
+    (while (magit-ref-exists-p (concat "refs/heads/" branch))
+      (setq branch (magit-read-string-ns
+                    (format "Branch `%s' already exists. Pick another name"
+                            branch))))
+    branch))
+
+(defun dotfiles--magit-worktree-branch ()
+  "Create a branch in a sibling worktree and register it with Projectile."
+  (let* ((root (or (magit-toplevel) (user-error "Not in a Git repository")))
+         (name (dotfiles--read-non-existing-branch-name
+                "Create branch and worktree"))
+         (parent (expand-file-name "../" (file-truename root)))
+         (path (concat parent name))
+         git-file)
+    ;; Git accepts an empty directory, and `file-exists-p' misses a dangling
+    ;; symlink.
+    (when (file-attributes path)
+      (user-error "Worktree directory %s already exists" path))
+    (setq path (file-truename path)
+          git-file (expand-file-name ".git" path))
+    ;; A name with a slash can lead into this or another worktree.
+    (unless (equal (magit-toplevel (file-name-directory path))
+                   (magit-toplevel parent))
+      (user-error "Cannot create %s inside an existing worktree" path))
+    (unwind-protect
+        (magit-worktree-branch path name (magit-get-current-branch))
+      ;; `C-g' can also arrive after Git has finished the worktree.
+      (if (file-exists-p git-file)
+          (projectile-add-known-project path)
+        ;; Git creates the branch first and keeps it on failure or `C-g'.
+        (when (magit-ref-exists-p (concat "refs/heads/" name))
+          (magit-run-git "branch" "-d" name))))
+    ;; Git also fails if a hook does after the worktree has been created.
+    (unless (file-exists-p git-file)
+      (user-error "Could not create worktree %s. See the Magit process buffer"
+                  path))))
+
+(defun my-magit-worktree-branch ()
+  "Create a local branch in a sibling worktree and register it with Projectile.
+The worktree path must be unused."
+  (interactive)
+  (org-autotask-require-org-clock)
+  (dotfiles--magit-worktree-branch)
+  ;; TODO(laurynas): make `projectile' initialize its file cache. My previous
+  ;; attempt by (projectile-project-files path) initialized the cache, but the
+  ;; next access would initialize it again.
+  ;; TODO(laurynas): install https://github.com/magit/orgit, add a property
+  ;; with link to the magit-status buffer of this project to the currently
+  ;; clocked-in task. Set up that clocking-in with this property existing goes
+  ;; to that link, similar to existing =URL= handling.
+  )
+
 (require 'wgrep)
 (setq wgrep-auto-save-buffer t)
 

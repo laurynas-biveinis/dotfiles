@@ -1,8 +1,8 @@
-;;; my-project-test.el --- Worktree removal tests -*- lexical-binding: t; -*-
+;;; my-project-test.el --- Worktree command tests -*- lexical-binding: t; -*-
 
 ;;; Commentary:
 
-;; Exercise the Projectile command without touching the user's projects.
+;; Exercise the worktree commands without touching the user's projects.
 
 ;;; Code:
 
@@ -273,6 +273,179 @@
         (dotfiles--forget-worktree
          '("/nonexistent/home/link/" "/nonexistent/topic/"))
         (should-not projectile-known-projects)))))
+
+(defun dotfiles--project-test-git (&rest args)
+  "Run Git with ARGS and return its trimmed output, failing on an error."
+  (with-temp-buffer
+    (let ((status (apply #'call-process "git" nil t nil args)))
+      (should (equal (list args status (buffer-string))
+                     (list args 0 (buffer-string)))))
+    (string-trim (buffer-string))))
+
+(defun dotfiles--project-test-create-worktree (setup names)
+  "Run SETUP in a new repository, then create a worktree from its subdirectory.
+Enter the subdirectory through a symlink to the repository.  Answer the branch
+prompts with NAMES.  Return a list of the parent directory, the registered
+project paths, the error message or `quit', and the local branches."
+  (ert-with-temp-directory directory
+    (let* ((process-environment
+            (append '("GIT_CONFIG_NOSYSTEM=1" "GIT_CONFIG_GLOBAL=/dev/null"
+                      "GIT_AUTHOR_NAME=Test" "GIT_COMMITTER_NAME=Test"
+                      "GIT_AUTHOR_EMAIL=test@example.invalid"
+                      "GIT_COMMITTER_EMAIL=test@example.invalid")
+                    (seq-remove (lambda (var) (string-prefix-p "GIT_" var))
+                                process-environment)))
+           (parent (file-truename directory))
+           (default-directory (expand-file-name "repo/" parent))
+           registered message)
+      (make-directory (expand-file-name "sub/" default-directory) t)
+      ;; In PARENT, a sibling of the link would also be one of the repository.
+      (make-directory (expand-file-name "links/" parent))
+      (make-symbolic-link "../repo" (expand-file-name "links/repo" parent))
+      (dotfiles--project-test-git "init" "--initial-branch=main")
+      (dotfiles--project-test-git "commit" "--allow-empty" "--message=base")
+      (funcall setup)
+      (cl-letf (((symbol-function 'org-autotask-require-org-clock) #'ignore)
+                ((symbol-function 'magit-read-string-ns)
+                 (lambda (&rest _) (pop names)))
+                ((symbol-function 'magit-diff-visit-directory) #'ignore)
+                ((symbol-function 'projectile-add-known-project)
+                 (lambda (path) (push path registered))))
+        (let ((default-directory (expand-file-name "links/repo/sub/" parent)))
+          (condition-case err
+              (my-magit-worktree-branch)
+            (user-error (setq message (cadr err)))
+            (quit (setq message 'quit)))))
+      (should-not names)
+      (list parent registered message
+            (split-string (dotfiles--project-test-git
+                           "for-each-ref" "--format=%(refname:short)"
+                           "refs/heads/"))))))
+
+(ert-deftest dotfiles--create-worktree-after-collision-test ()
+  "Use the replacement name for a sibling of the root, not of a subdirectory."
+  (pcase-let ((`(,parent ,registered ,message ,branches)
+               (dotfiles--project-test-create-worktree
+                (lambda ()
+                  (dotfiles--project-test-git "branch" "taken")
+                  ;; Must not make the unused name `fresh' look taken.
+                  (dotfiles--project-test-git "branch" "other/fresh"))
+                '("taken" "fresh"))))
+    (should-not message)
+    (should (equal registered (list (expand-file-name "fresh" parent))))
+    (should (equal branches '("fresh" "main" "other/fresh" "taken")))))
+
+(ert-deftest dotfiles--create-worktree-failing-hook-test ()
+  "Register a worktree that Git created before its hook failed."
+  (pcase-let ((`(,parent ,registered ,message ,branches)
+               (dotfiles--project-test-create-worktree
+                (lambda ()
+                  (let ((hook (expand-file-name ".git/hooks/post-checkout")))
+                    (make-directory (file-name-directory hook) t)
+                    (write-region "#!/bin/sh\nexit 1\n" nil hook)
+                    (set-file-modes hook #o755)))
+                '("topic"))))
+    (should-not message)
+    (should (equal registered (list (expand-file-name "topic" parent))))
+    (should (equal branches '("main" "topic")))))
+
+(ert-deftest dotfiles--create-worktree-failure-test ()
+  "Leave neither a branch nor a project behind when Git rejects the path."
+  (pcase-let ((`(,parent ,registered ,message ,branches)
+               (dotfiles--project-test-create-worktree
+                (lambda ()
+                  ;; Git still has the deleted worktree registered.
+                  (dotfiles--project-test-git
+                   "worktree" "add" "-b" "other" "../topic")
+                  (delete-directory "../topic" t))
+                '("topic"))))
+    (should (equal message
+                   (format "Could not create worktree %s. %s"
+                           (expand-file-name "topic" parent)
+                           "See the Magit process buffer")))
+    (should-not registered)
+    (should (equal branches '("main" "other")))))
+
+(ert-deftest dotfiles--create-worktree-occupied-test ()
+  "Refuse an empty directory, which Git would accept, and a dangling link."
+  (dolist (occupy (list (lambda () (make-directory "../topic"))
+                        (lambda () (make-symbolic-link "gone" "../topic"))))
+    (pcase-let ((`(,parent ,registered ,message ,branches)
+                 (dotfiles--project-test-create-worktree occupy '("topic"))))
+      (should (equal message
+                     (format "Worktree directory %s already exists"
+                             (expand-file-name "topic" parent))))
+      (should-not registered)
+      (should (equal branches '("main"))))))
+
+(ert-deftest dotfiles--create-worktree-quit-test ()
+  "Delete the branch that an interrupted Git leaves without a worktree."
+  (cl-letf (((symbol-function 'magit-worktree-branch)
+             (lambda (_path name _start)
+               ;; On SIGINT, Git removes the worktree but keeps the branch.
+               (dotfiles--project-test-git "branch" name)
+               (signal 'quit nil))))
+    (pcase-let ((`(,_ ,registered ,message ,branches)
+                 (dotfiles--project-test-create-worktree #'ignore '("topic"))))
+      (should (eq message 'quit))
+      (should-not registered)
+      (should (equal branches '("main"))))))
+
+(ert-deftest dotfiles--create-worktree-late-quit-test ()
+  "Register a worktree that Git finished before the user quit."
+  (let ((create (symbol-function 'magit-worktree-branch)))
+    (cl-letf (((symbol-function 'magit-worktree-branch)
+               (lambda (&rest args)
+                 (apply create args)
+                 (signal 'quit nil))))
+      (pcase-let ((`(,parent ,registered ,message ,branches)
+                   (dotfiles--project-test-create-worktree
+                    #'ignore '("topic"))))
+        (should (eq message 'quit))
+        (should (equal registered (list (expand-file-name "topic" parent))))
+        (should (equal branches '("main" "topic")))))))
+
+(ert-deftest dotfiles--create-worktree-slash-name-test ()
+  "Accept a name whose leading directory does not exist yet."
+  (pcase-let ((`(,parent ,registered ,message ,branches)
+               (dotfiles--project-test-create-worktree
+                #'ignore '("feature/topic"))))
+    (should-not message)
+    (should (equal registered
+                   (list (expand-file-name "feature/topic" parent))))
+    (should (equal branches '("feature/topic" "main")))))
+
+(ert-deftest dotfiles--create-worktree-nested-test ()
+  "Refuse a path inside the current worktree, even through a symlink."
+  (pcase-dolist (`(,setup ,name ,nested)
+                 (list (list #'ignore "repo/topic" "repo/topic")
+                       (list #'ignore "repo/new/topic" "repo/new/topic")
+                       (list (lambda ()
+                               (make-symbolic-link "repo/sub" "../link"))
+                             "link/topic" "repo/sub/topic")))
+    (pcase-let ((`(,parent ,registered ,message ,branches)
+                 (dotfiles--project-test-create-worktree setup (list name))))
+      (should (equal message
+                     (format "Cannot create %s inside an existing worktree"
+                             (expand-file-name nested parent))))
+      (should-not registered)
+      (should (equal branches '("main"))))))
+
+(ert-deftest dotfiles--create-worktree-nested-in-main-test ()
+  "Refuse a path from a linked worktree into the main one."
+  (pcase-let ((`(,parent ,registered ,message ,branches)
+               (dotfiles--project-test-create-worktree
+                (lambda ()
+                  (dotfiles--project-test-git
+                   "worktree" "add" "-b" "other" "../linked")
+                  (make-directory "../linked/sub")
+                  (make-symbolic-link "../linked" "../links/repo" t))
+                '("repo/topic"))))
+    (should (equal message
+                   (format "Cannot create %s inside an existing worktree"
+                           (expand-file-name "repo/topic" parent))))
+    (should-not registered)
+    (should (equal branches '("main" "other")))))
 
 (provide 'my-project-test)
 ;;; my-project-test.el ends here

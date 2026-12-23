@@ -37,6 +37,6 @@ emacs_batch() {
 		--eval "(require 'package)" \
 		--eval '(setq package-user-dir (getenv "ELISP_PACKAGE_DIR"))' \
 		--eval "(package-load-all-descriptors)" \
-		--eval "(mapc #'package-activate '(projectile lsp-mode wgrep))" \
+		--eval "(mapc #'package-activate '(magit projectile lsp-mode wgrep))" \
 		-L "$my_dir" -L "$org_autotask_dir" "$@"
 }

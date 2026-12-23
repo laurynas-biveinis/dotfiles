@@ -335,41 +335,6 @@
 
 (add-hook 'magit-status-mode-hook #'dotfiles--turn-off-size-indication-mode)
 
-(defun dotfiles--read-non-existing-branch-name (prompt)
-  "Read a non-existing branch with PROMPT, stolen from `magit-branch-read-args'."
-  (let ((branch (magit-read-string-ns (concat prompt " named"))))
-    (if (magit-branch-p branch)
-        (dotfiles--read-non-existing-branch-name
-         (format "Branch `%s' already exists; pick another name" branch)))
-    branch))
-
-(defun dotfiles--magit-worktree-branch ()
-  "Create a new git branch and its worktree in a sibling dir, return its path."
-  (declare (ftype (function () string))
-           (important-return-value t))
-  (let* ((name (dotfiles--read-non-existing-branch-name
-                "Create branch and worktree"))
-         (absolute-path (file-truename (concat "../" name))))
-    (magit-worktree-branch absolute-path name (magit-get-current-branch))
-    absolute-path))
-
-(require 'projectile)
-
-(defun my-magit-worktree-branch ()
-  "Branch a new project."
-  (interactive)
-  (org-autotask-require-org-clock)
-  (let ((path (dotfiles--magit-worktree-branch)))
-    (projectile-add-known-project path)
-    ;; TODO(laurynas): make `projectile' initialize its file cache. My previous
-    ;; attempt by (projectile-project-files path) initialized the cache, but the
-    ;; next access would initialize it again.
-    ;; TODO(laurynas): install https://github.com/magit/orgit, add a property
-    ;; with link to the magit-status buffer of this project to the currently
-    ;; clocked-in task. Set up that clocking-in with this property existing goes
-    ;; to that link, similar to existing =URL= handling.
-    ))
-
 (transient-append-suffix 'magit-worktree '(0 0 -1)
   '("C" "Create a branch in a sibling worktree" my-magit-worktree-branch))
 
