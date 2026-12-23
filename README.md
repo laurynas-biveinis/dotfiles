@@ -116,10 +116,12 @@ tramp treesit which-key
 ### Custom commands and functionality
 
 - [Set frame geometry after docking/undocking laptop automatically](https://www.reddit.com/r/emacs/comments/ev2q9q/weekly_tipstricketc_thread/fftpfj0?utm_source=share&utm_medium=web2x&context=3)
-- `kill-buffers-rm-worktree`: bound to `y` in the Projectile keymap, asks for
-  confirmation, kills the project's buffers and, if none remain, removes the
-  project's worktree with `gitrmworktree`, which also deletes the branch
-  locally and, when configured, on its external remote. Default removal requires
+- `kill-buffers-rm-worktree`: bound to `y` in the Projectile keymap, selects
+  the current project or prompts for a local worktree, and checks that it can
+  be removed before asking to kill its buffers. Checking can pull into the
+  main checkout and fetch. If no project buffers remain, the command removes
+  the worktree with `gitrmworktree`, which also deletes the branch locally
+  and, when configured, on its external remote. Default removal requires
   a linked worktree root on a branch merged into local `master`. Uncommitted
   changes and locks block removal, as do private commits or stashes in populated
   submodules and in repositories retained after deinitialization or removal.
@@ -138,8 +140,9 @@ tramp treesit which-key
   all remotes in the submodule and retry.
   Per-worktree refs (`refs/worktree/`, `refs/bisect/`, `refs/rewritten/`) also
   block removal.
-  A prefix argument passes `--force`, bypassing every script safety check and
-  skipping pull/fetch. This can discard local and remote work. Forced detached
+  A prefix argument passes `--force`, skipping the safety checks and
+  pull/fetch. The selection must still be the top of a linked worktree.
+  This can discard local and remote work. Forced detached
   removal skips branch deletion. Git operation failures are still reported;
   forced local cleanup continues if remote deletion fails.
   Forced remote deletion happens first, so a later local removal failure can

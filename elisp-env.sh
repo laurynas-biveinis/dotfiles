@@ -32,6 +32,11 @@ fi
 
 # Prefer newer submodule source and keep local mu4e packages off `load-path'.
 emacs_batch() {
-	emacs --batch -Q --eval "(setq load-prefer-newer t)" \
+	ELISP_PACKAGE_DIR="$repo_root/emacs/.emacs.d/elpa" \
+		emacs --batch -Q --eval "(setq load-prefer-newer t)" \
+		--eval "(require 'package)" \
+		--eval '(setq package-user-dir (getenv "ELISP_PACKAGE_DIR"))' \
+		--eval "(package-load-all-descriptors)" \
+		--eval "(mapc #'package-activate '(projectile lsp-mode wgrep))" \
 		-L "$my_dir" -L "$org_autotask_dir" "$@"
 }

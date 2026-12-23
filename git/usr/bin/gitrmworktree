@@ -1,36 +1,48 @@
 #!/bin/zsh
 # Remove a linked worktree and its branch once merged into master.
+# --check runs validation, including any pull and fetch, without deleting.
 # --force overrides safety checks and discards local and remote branch work.
+# --require-root restricts forced removal to the named checkout root.
 
 set -euo pipefail
 
-declare -i FORCE=0
+declare -i CHECK=0 FORCE=0 REQUIRE_ROOT=0
+worktree_paths=()
 
 while (($# > 0)); do
 	case "$1" in
+	--check)
+		CHECK=1
+		;;
 	--force)
 		FORCE=1
-		shift
+		;;
+	--require-root)
+		REQUIRE_ROOT=1
 		;;
 	*)
-		if [[ -z "${WORKTREE_PATH:-}" ]]; then
-			readonly WORKTREE_PATH="$1"
-		fi
-		shift
+		worktree_paths+=("$1")
 		;;
 	esac
+	shift
 done
 
-if [ -z "${WORKTREE_PATH:-}" ]; then
-	print -ru2 -- "Usage: $0 [--force] <worktree-path>"
+if ((${#worktree_paths[@]} != 1)) || [ -z "${worktree_paths[1]}" ]; then
+	print -ru2 -- "Usage: $0 [--check] [--force] [--require-root] <worktree-path>"
 	exit 3
 fi
 
+readonly WORKTREE_PATH="${worktree_paths[1]}"
 readonly WORKTREE_DIR="$WORKTREE_PATH:t"
 # Resolve before pushd, which would change what a relative $0 names. :P
 # follows a Stow link to the checkout, which has the helper, and resolves ..
 # after a linked directory as the kernel did.
 readonly CHECK_SUBMODULE=${0:P:h}/gitrmworktree-check-submodule
+
+if ((${+GIT_DIR} || ${+GIT_WORK_TREE} || ${+GIT_COMMON_DIR} || ${+GIT_INDEX_FILE})); then
+	print -ru2 -- "Unset GIT_DIR, GIT_WORK_TREE, GIT_COMMON_DIR and GIT_INDEX_FILE before removal"
+	exit 3
+fi
 
 pushd "$WORKTREE_PATH" || exit 1
 
@@ -87,23 +99,47 @@ delete_remote_branch() {
 	fi
 }
 
-if [ $FORCE -ne 1 ]; then
-	if [ "$WORKTREE_GIT_DIR" = "$COMMON_GIT_DIR" ]; then
-		print -ru2 -- "$WORKTREE_PATH is not a linked worktree"
-		popd || exit 1
+# Even a double --force cannot remove the main checkout.
+if [ "$WORKTREE_GIT_DIR" = "$COMMON_GIT_DIR" ] && ((CHECK || REQUIRE_ROOT || ! FORCE)); then
+	print -ru2 -- "$WORKTREE_PATH is not a linked worktree"
+	popd || exit 1
+	exit 3
+fi
+
+# Command substitution alone would also strip newlines in the directory name.
+worktree_top=$(git rev-parse --show-toplevel && printf .)
+readonly WORKTREE_ABSOLUTE_PATH=${worktree_top%$'\n.'}
+if ((REQUIRE_ROOT || ! FORCE)) && [[ ! . -ef "$WORKTREE_ABSOLUTE_PATH" ]]; then
+	print -ru2 -- "$WORKTREE_PATH is not the top of a worktree"
+	exit 3
+fi
+
+# After a move or swap, Git can still find the repository even though the
+# worktree registration points back to a different checkout.
+if [ "$WORKTREE_GIT_DIR" != "$COMMON_GIT_DIR" ]; then
+	if ! registered=$(<"$WORKTREE_GIT_DIR/gitdir"); then
+		print -ru2 -- "Cannot read registration for $WORKTREE_PATH, run git worktree repair"
 		exit 3
 	fi
+	if [[ "$registered" != /* ]]; then
+		registered="$WORKTREE_GIT_DIR/$registered"
+	fi
+	if [[ -L "${registered:h}" || "${registered:P}" != "$WORKTREE_ABSOLUTE_PATH/.git" ]]; then
+		print -ru2 -- "Mismatched registration for $WORKTREE_PATH, run git worktree repair"
+		exit 3
+	fi
+fi
+
+if [ $FORCE -ne 1 ]; then
 	if [ "${COMMON_GIT_DIR:t}" != .git ]; then
 		print -ru2 -- "Unsupported repository layout: $COMMON_GIT_DIR is not <main>/.git"
 		popd || exit 1
 		exit 3
 	fi
-	WORKTREE_PREFIX=$(git rev-parse --show-prefix)
-	readonly WORKTREE_PREFIX
-	if [ -n "$WORKTREE_PREFIX" ]; then
-		print -ru2 -- "$WORKTREE_PATH is not the top of a worktree"
-		popd || exit 1
-		exit 3
+	# Git checks the lock itself on removal, but --check stops before then.
+	if [ $CHECK -eq 1 ] && [ -e "$WORKTREE_GIT_DIR/locked" ]; then
+		print -ru2 -- "$WORKTREE_PATH is locked"
+		exit 2
 	fi
 
 	WORKTREE_STATUS=$(git status --porcelain --untracked-files=all --ignore-submodules=none)
@@ -115,9 +151,6 @@ if [ $FORCE -ne 1 ]; then
 		exit 4
 	fi
 fi
-
-WORKTREE_ABSOLUTE_PATH=$(git rev-parse --show-toplevel)
-readonly WORKTREE_ABSOLUTE_PATH
 
 BRANCH_NAME=$(git branch --show-current)
 readonly BRANCH_NAME
@@ -216,24 +249,12 @@ if [ $FORCE -ne 1 ]; then
 	done
 fi
 
-REMOTE_DELETE_STATUS=0
-if [ $FORCE -eq 1 ]; then
-	if [ "$WORKTREE_GIT_DIR" != "$COMMON_GIT_DIR" ] &&
-		[ -n "$REMOTE_NAME" ] && [ "$REMOTE_NAME" != . ]; then
-		change_to_force_push_directory
-		if ! delete_remote_branch; then
-			REMOTE_DELETE_STATUS=1
-		fi
-	fi
-	cd "$COMMON_GIT_DIR"
-else
+if [ $FORCE -ne 1 ]; then
 	cd "$COMMON_GIT_DIR/.."
 	if [ -n "$REMOTE_NAME" ] && [ "$REMOTE_NAME" != . ]; then
 		git_common pull
 	fi
-fi
 
-if [ $FORCE -ne 1 ]; then
 	if ! merged_into_trunk "refs/heads/$BRANCH_NAME"; then
 		print -ru2 -- "Branch $BRANCH_NAME checked out at $WORKTREE_DIR is not fully merged"
 		popd || exit 1
@@ -272,8 +293,21 @@ if [ $FORCE -ne 1 ] && [ -n "$REMOTE_NAME" ] && [ "$REMOTE_NAME" != . ]; then
 fi
 readonly REMOTE_TIP
 
+if [ $CHECK -eq 1 ]; then
+	exit 0
+fi
+
+REMOTE_DELETE_STATUS=0
 REMOVE_FLAGS=(--force)
 if [ $FORCE -eq 1 ]; then
+	if [ "$WORKTREE_GIT_DIR" != "$COMMON_GIT_DIR" ] &&
+		[ -n "$REMOTE_NAME" ] && [ "$REMOTE_NAME" != . ]; then
+		change_to_force_push_directory
+		if ! delete_remote_branch; then
+			REMOTE_DELETE_STATUS=1
+		fi
+	fi
+	cd "$COMMON_GIT_DIR"
 	REMOVE_FLAGS+=(--force)
 fi
 git_common worktree remove "${REMOVE_FLAGS[@]}" "$WORKTREE_ABSOLUTE_PATH"

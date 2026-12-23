@@ -115,10 +115,68 @@ buffers."
 
 ;; Integrate `projectile' and `lsp-mode' with my gitrmworktree
 (require 'lsp-mode)
+
+(defun dotfiles--worktree-root ()
+  "Return the current project root or prompt for a local worktree."
+  (let ((root (or (projectile-project-root)
+                  (projectile-completing-read
+                   "Remove worktree: " (projectile-known-projects)
+                   :category 'projectile-project))))
+    (when (string-empty-p root)
+      (user-error "No worktree selected"))
+    (when (or (file-remote-p root)
+              (and (not (file-name-absolute-p root))
+                   (file-remote-p default-directory))
+              (file-remote-p (expand-file-name root)))
+      (user-error "Removing a remote worktree is not supported: %s" root))
+    root))
+
+(defun dotfiles--gitrmworktree (root parent force &optional check)
+  "Run gitrmworktree on ROOT from PARENT with optional FORCE and CHECK."
+  ;; Bind only for the command.  The caller may be killed between runs,
+  ;; and the shell output buffer inherits this directory.
+  (let* ((default-directory parent)
+         (command (concat "gitrmworktree " (when check "--check ")
+                          (when force "--force --require-root ")
+                          (shell-quote-argument root)))
+         (status (shell-command command)))
+    (unless (equal status 0)
+      (user-error "%s'%s' failed (%s), see %s"
+                  (if (or check (file-directory-p root))
+                      ""
+                    "Worktree removed, but ")
+                  command status shell-command-buffer-name))))
+
+(defun dotfiles--relocate-worktree-buffers (root parent)
+  "Move buffers whose directory was deleted with ROOT to PARENT."
+  ;; A path can follow one link into the worktree and another out.
+  ;; Resolve it after removal, when the second link is gone and the
+  ;; first still points into ROOT.
+  (dolist (buffer (buffer-list))
+    (when-let* ((dir (buffer-local-value 'default-directory buffer))
+                ((not (file-remote-p dir)))
+                ((not (file-directory-p dir)))
+                ((string-prefix-p root (projectile--directory-key dir))))
+      (with-current-buffer buffer
+        (setq default-directory parent)))))
+
+(defun dotfiles--forget-worktree (paths)
+  "Clear registrations and caches for the worktree's directory PATHS."
+  ;; Both registries compare paths without resolving symlinks.  Projectile
+  ;; can also cache files under an abbreviated root picked at a prompt.
+  (let ((known (mapcar #'projectile--known-project-root paths)))
+    (mapc #'projectile-remove-known-project known)
+    (mapc #'lsp-workspace-folders-remove paths)
+    ;; TODO(laurynas): Map the worktree to its Treemacs workspace and remove it.
+    (mapc #'projectile--invalidate-project-cache
+          (seq-uniq (append paths known)))))
+
 (defun kill-buffers-rm-worktree (force)
-  "Kill project buffers and, if none remain, remove the git worktree.
-Ask for confirmation first.  gitrmworktree also deletes the worktree's
-branch locally and, when configured, on its external remote.  By default,
+  "Kill project buffers and, if none remain, remove the local Git worktree.
+Outside a project, prompt for the worktree.  Check that it can be removed
+before asking for confirmation.  This can pull and fetch.  gitrmworktree
+also deletes the worktree's branch locally and, when configured, on its
+external remote.  By default,
 it requires a clean linked worktree with local and selected remote branches
 merged into master.  It honors locks and protects private commits and
 stashes in populated submodules and in repositories retained after
@@ -130,53 +188,49 @@ If an upstream branch has advanced, fetch all remotes in the submodule
 and retry.
 Per-worktree refs (refs/worktree/, refs/bisect/, refs/rewritten/) also
 block removal.
-The prefix argument FORCE passes --force, bypassing every script safety
-check and skipping pull/fetch.  This can discard local and remote work.
+The prefix argument FORCE passes --force, skipping the safety checks and
+pull/fetch.  The selection must still be a linked worktree root.  This can
+discard local and remote work.
 Forced detached removal skips branch deletion.  Git operation failures
 are still reported; forced local cleanup continues if remote deletion fails.
 Forced remote deletion runs first, so a later local failure may leave the
 remote branch already deleted."
   (interactive "P")
-  (let* ((project-root-path (projectile-acquire-root))
-         ;; `projectile-project-buffers' matches truenames, but a root picked
-         ;; from the known projects is spelled "~/...", and a buffer-local
-         ;; `projectile-project-root' is returned as spelled.
-         (buffers-root (projectile--directory-key project-root-path))
+  (let* ((selected (dotfiles--worktree-root))
+         ;; A symlink and even its parent can disappear with the worktree.
+         (root (projectile--directory-key selected))
+         ;; Expansion collapses link/.. before following the symlink.
+         ;; Only forget the expanded spelling if it names this worktree.
+         (expanded (file-name-as-directory (expand-file-name selected)))
+         (paths (if (and (not (equal expanded root))
+                         (file-equal-p expanded root))
+                    (list expanded root)
+                  (list root)))
+         (parent (file-name-directory (directory-file-name root)))
          ;; Org buffers are hidden from Projectile above, but they visit files
          ;; that gitrmworktree deletes.
          (projectile-globally-ignored-modes
-          (remove "org-mode" projectile-globally-ignored-modes))
-         (buffers (projectile-project-buffers buffers-root))
-         (force-arg (if force "--force " "")))
-    (when (yes-or-no-p
-           (format "Kill %d buffers, remove worktree %s and its branch%s? "
-                   (length buffers) project-root-path
-                   (if force ", bypassing safety checks" "")))
+          (remove "org-mode" projectile-globally-ignored-modes)))
+    (dotfiles--gitrmworktree root parent force t)
+    (let ((buffers (projectile-project-buffers root)))
+      (unless (yes-or-no-p
+               (format "Kill %d buffers, remove worktree %s and its branch%s? "
+                       (length buffers) root
+                       (if force ", bypassing safety checks" "")))
+        (user-error "Cancelled removal of %s" root))
       (dolist (buffer buffers)
         ;; Killing a base buffer kills its indirect buffers.
         (unless (buffer-base-buffer buffer)
-          (kill-buffer buffer)))
-      (when-let* ((remaining (projectile-project-buffers buffers-root)))
-        (user-error "Not removing %s, buffers still open: %s" project-root-path
-                    (mapconcat #'buffer-name remaining ", ")))
-      ;; Bind only now: the kills above may have replaced the current buffer.
-      ;; Not to the worktree itself: `shell-command' copies this into its
-      ;; output buffer, and gitrmworktree deletes it.
-      (let* ((default-directory (file-name-directory
-                                 (directory-file-name project-root-path)))
-             (cmd (concat "gitrmworktree " force-arg project-root-path))
-             (ret-code (shell-command cmd)))
-        (when (/= ret-code 0)
-          (user-error
-           "'%s' failed with exit code %d, check `shell-command-buffer-name'"
-           cmd ret-code))
-        (projectile-remove-known-project
-         (projectile--known-project-root project-root-path))
-        ;; TODO(laurynas): remove the project from `treemacs'. For that
-        ;; package it is actually a 'workspace' that needs to be removed and
-        ;; probably `treemacs-remove-workspace' is the right function, but
-        ;; need figure out how to get from path to workspace name first.
-        (lsp-workspace-folders-remove project-root-path)))))
+          (kill-buffer buffer))))
+    (when-let* ((remaining (projectile-project-buffers root)))
+      (user-error "Not removing %s, buffers still open: %s" root
+                  (mapconcat #'buffer-name remaining ", ")))
+    (unwind-protect
+        (dotfiles--gitrmworktree root parent force)
+      ;; Branch deletion or the final fetch can fail after removal.
+      (unless (file-directory-p root)
+        (dotfiles--relocate-worktree-buffers root parent)
+        (dotfiles--forget-worktree paths)))))
 
 (define-key projectile-command-map "y" #'kill-buffers-rm-worktree)
 
