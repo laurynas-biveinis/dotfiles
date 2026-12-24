@@ -21,8 +21,9 @@ def run_zsh(commands, name, *arguments, cwd=None):
 
 
 def run_sourced_zsh(commands, name, *arguments, cwd=None):
-    """Run COMMANDS in `zsh -f` after SOURCE_STUBS, as NAME.
+    """Run COMMANDS in `zsh -f` with SOURCE_STUBS and the MySQL functions on fpath.
 
     $1 is SCRIPT, for COMMANDS to source; ARGUMENTS follow it.
     """
-    return run_zsh(SOURCE_STUBS + commands, name, str(SCRIPT), *arguments, cwd=cwd)
+    setup = SOURCE_STUBS + 'fpath=("${1:h:h}/functions" $fpath)\n'
+    return run_zsh(setup + commands, name, str(SCRIPT), *arguments, cwd=cwd)

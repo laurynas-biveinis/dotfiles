@@ -41,7 +41,6 @@ class MysqlCmakeTest(unittest.TestCase):
             r"""
 set -e
 OSTYPE=$2
-fpath=("${1:h:h}/functions" $fpath)
 source "$1"
 shift 2
 """ + commands,

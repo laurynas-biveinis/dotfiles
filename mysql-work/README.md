@@ -91,11 +91,14 @@ I symlink these into the parent directory of all the source trees.
 
 ## Zsh function library
 
-[This
-directory](https://github.com/laurynas-biveinis/dotfiles/tree/master/mysql-work/.zsh.d/functions).
-One file per function as Zsh requires. Currently they fall into two sets of
-responsibilities: querying the source tree for version information and
-managing Homebrew links that break builds:
+[Zsh autoloads each function from its own file](https://github.com/laurynas-biveinis/dotfiles/tree/master/mysql-work/.zsh.d/functions).
+Both `mysql-work.sh` and `fetchworksrc` call `mysql_export_build_defaults` so
+the nightly job rebuilds directories with the same `MY_BUILD_DIR_PREFIX`
+(`_build-`) that `mysql_build` uses to create them. Run `stow mysql-work`
+from the dotfiles root to link new functions into an existing installation.
+
+The other functions query the source tree for version information and
+manage Homebrew links that break builds, including
 [OpenSSL for MySQL <= 8.0.32 builds](https://github.com/laurynas-biveinis/dotfiles/blob/master/mysql-work/.zsh.d/functions/mysql_need_openssl_unlink_workaround)
 and [googletest](https://github.com/laurynas-biveinis/dotfiles/blob/master/mysql-work/.zsh.d/functions/mysql_unlink_googletest).
 On macOS, `mysql_rebuild` and `fetchworksrc` share

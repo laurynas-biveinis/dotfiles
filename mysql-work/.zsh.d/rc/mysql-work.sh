@@ -61,6 +61,7 @@
 # Line Tools 27.3 on Apple Silicon.
 
 # mysql-work functions
+autoload mysql_export_build_defaults
 autoload mysql_find_version_file
 autoload mysql_get_version
 autoload mysql_need_openssl_unlink_workaround
@@ -69,10 +70,7 @@ autoload mysql_maybe_unlink_openssl
 autoload mysql_relink_openssl
 autoload mysql_unlink_googletest
 
-mysql_export_build_defaults() {
-	export MY_DEFAULT_BUILD_TYPE="debug"
-	export MY_BUILD_DIR_PREFIX="_build-"
-}
+mysql_export_build_defaults || return 1
 
 mysql_validate_version() {
 	declare -r version="$1"
@@ -1327,6 +1325,5 @@ lldb_mysqld_core() {
 
 () {
 	setopt local_options no_unset warn_create_global
-	mysql_export_build_defaults
 	mysql_export_environment_helpers
 }

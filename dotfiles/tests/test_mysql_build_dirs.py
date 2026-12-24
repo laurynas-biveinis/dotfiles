@@ -25,7 +25,6 @@ class MysqlBuildDirsTest(unittest.TestCase):
             r"""
 set -eu
 OSTYPE=linux-gnu
-fpath=("${1:h:h}/functions" $fpath)
 source "$1"
 setopt pushd_silent
 git() { return 1; }

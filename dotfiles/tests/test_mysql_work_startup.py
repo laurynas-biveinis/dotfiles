@@ -2,7 +2,7 @@
 
 import unittest
 
-from mysql_work_test_utils import SCRIPT, run_sourced_zsh, run_zsh
+from mysql_work_test_utils import run_sourced_zsh
 
 # Sources SCRIPT for macOS and opens a loop over every MySQL configuration:
 # $name names its array and $args holds its elements. The body must add `done`.
@@ -21,14 +21,22 @@ class MysqlWorkStartupTest(unittest.TestCase):
 
     def test_missing_homebrew_fails_with_a_diagnostic(self):
         """An absent command must not become a nounset error during startup."""
-        result = run_zsh(
+        result = run_sourced_zsh(
             'OSTYPE=darwin; path=(); source "$1"',
             "mysql-missing-brew-test",
-            str(SCRIPT),
         )
         self.assertEqual(
             (result.returncode, result.stdout, result.stderr),
             (1, "", "brew not found on PATH\n"),
+        )
+
+    def test_missing_build_defaults_fails_with_a_diagnostic(self):
+        """Startup must stop when the build defaults function is not linked."""
+        result = run_sourced_zsh('fpath=(); source "$1"', "mysql-missing-defaults-test")
+        self.assertEqual((result.returncode, result.stdout), (1, ""))
+        self.assertIn(
+            "mysql_export_build_defaults: function definition file not found",
+            result.stderr,
         )
 
     def test_platform_startup_forks_nothing(self):

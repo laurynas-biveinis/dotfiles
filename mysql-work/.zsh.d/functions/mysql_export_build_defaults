@@ -1,0 +1,6 @@
+# -*- mode: sh; sh-shell: zsh; -*-
+
+mysql_export_build_defaults() {
+    export MY_DEFAULT_BUILD_TYPE="debug"
+    export MY_BUILD_DIR_PREFIX="_build-"
+}

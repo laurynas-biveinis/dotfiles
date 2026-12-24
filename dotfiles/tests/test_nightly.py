@@ -30,6 +30,16 @@ def write_executable(path, text):
     path.chmod(0o755)
 
 
+def make_fetchworksrc_functions(root):
+    """Put the shared defaults on the test fpath alongside the stubs."""
+    functions = root / "functions"
+    functions.mkdir()
+    (functions / "mysql_export_build_defaults").symlink_to(
+        REPO / "mysql-work/.zsh.d/functions/mysql_export_build_defaults"
+    )
+    return functions
+
+
 def worktree_build_calls(worktree):
     """Return the calls a full build of one test worktree records."""
     return (
@@ -79,8 +89,7 @@ class NightlyTestCase(ScriptTestCase):
         super().setUp()
         self.nightly = self.root / ".nightly"
         self.nightly.mkdir()
-        self.functions = self.root / "functions"
-        self.functions.mkdir()
+        self.functions = make_fetchworksrc_functions(self.root)
         for worktree in ("first", "second"):
             for build in ("_build-a", "_build-b"):
                 (self.root / worktree / build).mkdir(parents=True)
@@ -140,6 +149,23 @@ exit $fetch_status
                 "NIGHTLY_TEST_FETCHWORKSRC": str(
                     REPO / "mysql-work/usr/bin/fetchworksrc"
                 ),
+            },
+        )
+
+    def run_mysql_work_driver(self, body, failed_call="none"):
+        """Run BODY after sourcing mysql-work.sh under errexit in the test home."""
+        driver = self.root / "build"
+        driver.write_text(
+            SOURCE_STUBS
+            + 'set -e\nsource "$MYSQL_WORK/.zsh.d/rc/mysql-work.sh"\n'
+            + body,
+            encoding="utf-8",
+        )
+        return self.run_script(
+            driver,
+            {
+                "NIGHTLY_TEST_FAILED_CALL": failed_call,
+                "MYSQL_WORK": str(REPO / "mysql-work"),
             },
         )
 
@@ -207,6 +233,33 @@ cf_on() { record "restore:${PWD:t}"; }
                     ],
                     expected_stderr,
                 )
+
+    def test_shared_build_dir_prefix(self):
+        """The nightly job rebuilds only directories with mysql_build's prefix."""
+        with (self.root / ".zshenv").open("a", encoding="utf-8") as startup:
+            startup.write("""
+WORK_TREES_TO_UPDATE=(first)
+unset MY_BUILD_DIR_PREFIX
+mysql_export_build_defaults() { export MY_BUILD_DIR_PREFIX='out [1]-'; }
+""")
+        result = self.run_mysql_work_driver(r"""
+cd "$HOME/first"
+mysql_cmake() { return 0; }
+mysql_build debug
+"$MYSQL_WORK/usr/bin/fetchworksrc"
+""")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(
+            self.recorded_calls(),
+            [
+                "unlink:1:out [1]-debug",
+                "build:first/out [1]-debug",
+                "relink:1:out [1]-debug",
+                "unlink:1:first",
+                "build:first/out [1]-debug",
+                "relink:1:first",
+            ],
+        )
 
     def test_worktree_without_build_dirs(self):
         """A worktree with no build directory does not stop the others."""
@@ -377,23 +430,6 @@ record() {
         lock = self.functions / "mysql_lock_openssl_workaround"
         lock.unlink()
         lock.write_text('record "lock:$*"\n', encoding="utf-8")
-
-    def run_mysql_work_driver(self, body, failed_call="none"):
-        """Run BODY after sourcing mysql-work.sh under errexit in the test home."""
-        driver = self.root / "build"
-        driver.write_text(
-            SOURCE_STUBS
-            + 'set -e\nsource "$MYSQL_WORK/.zsh.d/rc/mysql-work.sh"\n'
-            + body,
-            encoding="utf-8",
-        )
-        return self.run_script(
-            driver,
-            {
-                "NIGHTLY_TEST_FAILED_CALL": failed_call,
-                "MYSQL_WORK": str(REPO / "mysql-work"),
-            },
-        )
 
     def run_driver_holding_lock(self, body):
         """Run BODY while the driver holds the lock, probed, for the first worktree."""
@@ -648,8 +684,7 @@ class FetchworksrcPullTest(ScriptTestCase):
         (self.repo / ".gitconfig").write_text(
             "[merge]\n\trenormalize = true\n", encoding="utf-8"
         )
-        functions = self.root / "functions"
-        functions.mkdir()
+        functions = make_fetchworksrc_functions(self.root)
         for name in (
             "is_on_ac",
             "mysql_unlink_googletest",
