@@ -1,4 +1,3 @@
-# Read by pylsp through lsp-mode's default configurationSources ["flake8"],
-# which also applies these settings to its pycodestyle plugin.
+# Match Black's line length in pylsp's flake8 diagnostics.
 [flake8]
 max-line-length = 88
