@@ -63,10 +63,13 @@ I symlink these into the parent directory of all the source trees.
   MySQL configurations always set `CMAKE_C_FLAGS`, including an empty value
   when no workaround applies, so reconfiguration clears obsolete C flags.
 - [fetchworksrc](https://github.com/laurynas-biveinis/dotfiles/blob/master/mysql-work/usr/bin/fetchworksrc):
-  fetch all remotes for Git repos in the `WORK_REPOS_TO_PULL` environment
-  variable; pull all the worktrees in `WORK_TREES_TO_UPDATE` and do incremental
-  builds. If a repository update or the googletest unlink fails, builds still
-  run against the sources on disk. A failed MySQL version check, OpenSSL lock
+  fetch all remotes for each Git repository in `WORK_REPOS_TO_PULL`, then pull
+  and incrementally build each worktree in `WORK_TREES_TO_UPDATE`.
+  In `~/.zshenv` or a file it sources, set `WORK_SRC_ROOT` to the parent
+  directory and define both lists as Zsh arrays of directory names under it.
+  Use `(repo1 repo2)` for two entries or `()` for an empty list.
+  If a repository update or the googletest unlink fails, builds still run
+  against the sources on disk. A failed MySQL version check, OpenSSL lock
   or OpenSSL unlink skips only the affected worktree's builds. When a build
   fails, the script logs its directory to stderr and runs the remaining builds.
   It restores the working directory after each build, relinks OpenSSL after each
