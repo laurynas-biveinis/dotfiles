@@ -72,6 +72,14 @@ def _transaction_from_xml(tx_details, **entry_overrides):
     )
 
 
+def _transaction_with_value_date(date_element, tx_details="<RmtInf></RmtInf>"):
+    """camt.053 places <ValDt> beside <BookgDt> under <Ntry>."""
+    entry = _entry_xml(tx_details, namespaced=True).replace(
+        "</BookgDt>", f"</BookgDt><ValDt>{date_element}</ValDt>"
+    )
+    return XML2QIF.XMLTransaction(ET.fromstring(entry))
+
+
 def _document_envelope(entries):
     """Wrap pre-built <Ntry> elements in the camt.053
     Document/BkToCstmrStmt/Stmt envelope."""
@@ -231,14 +239,14 @@ class XMLTransactionDateTest(unittest.TestCase):
         """An empty <ValDt><Dt/></ValDt> must behave like an absent node and
         fall back to the booking date, never yield None, which would silently
         corrupt the QIF output as a DNone record."""
-        transaction = _transaction_from_xml("<ValDt><Dt/></ValDt>")
+        transaction = _transaction_with_value_date("<Dt/>")
         self.assertEqual(transaction.date, "2026-06-11")
 
     def test_whitespace_value_date_element_falls_back_to_booking_date(self):
         """A whitespace-only <ValDt><Dt> </Dt></ValDt> is as missing as an
         empty one and must fall back to the booking date, never yield a blank
         date in the QIF output."""
-        transaction = _transaction_from_xml("<ValDt><Dt> </Dt></ValDt>")
+        transaction = _transaction_with_value_date("<Dt> </Dt>")
         self.assertEqual(transaction.date, "2026-06-11")
 
     def test_unstructured_date_prefix_used_without_value_date(self):
@@ -265,12 +273,10 @@ class XMLTransactionDateTest(unittest.TestCase):
                 self.assertEqual(transaction.date, "2026-06-11")
 
     def test_value_date_beats_unstructured_date_prefix(self):
-        """A value date takes precedence over both other date sources. It goes
-        next to the booking date, the only place camt.053 allows <ValDt>."""
-        entry = _entry_xml(
-            "<RmtInf><Ustrd>25/12/2025 CARD</Ustrd></RmtInf>", namespaced=True
-        ).replace("</BookgDt>", "</BookgDt><ValDt><Dt>2026-01-02</Dt></ValDt>")
-        transaction = XML2QIF.XMLTransaction(ET.fromstring(entry))
+        """A value date takes precedence over both other date sources."""
+        transaction = _transaction_with_value_date(
+            "<Dt>2026-01-02</Dt>", "<RmtInf><Ustrd>25/12/2025 CARD</Ustrd></RmtInf>"
+        )
         self.assertEqual(transaction.date, "2026-01-02")
 
     def test_unstructured_date_prefix_accepts_whitespace_or_end(self):
