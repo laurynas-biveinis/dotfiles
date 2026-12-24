@@ -46,20 +46,23 @@ I symlink these into the parent directory of all the source trees.
   and 8.0.29–8.0.32 builds hint it themselves.
   This script is not usable without its [Zsh utility
   functions](https://github.com/laurynas-biveinis/dotfiles/tree/master/mysql-work/.zsh.d/functions).
-  From a source tree, `mysql_build` enters the build directory for the
-  requested type (default `_build-debug`), creating it if needed.
-  `mysql_cmake` selects debug, release, or benchmark options from the build
-  directory name. Compiler, sanitizer, Valgrind, and macOS core-dump modifiers
-  apply to every supported build type. A flavor/version without base options
-  for the selected type fails before invoking CMake. Sanitizers and Valgrind
-  cannot be combined. Explicit CMake arguments come last and can override the
-  selected options.
+  From the source root, `mysql_build [type]` enters `_build-<type>` (default
+  `_build-debug`), creating it if needed. For example,
+  `mysql_build debug-san-llvm-21` selects a debug build with sanitizers and
+  LLVM 21.
+  `mysql_cmake` matches substrings anywhere in the directory name. The name
+  must contain `debug`, `release`, or `benchmark`, in that order of precedence.
+  A flavor/version without base options for the selected type fails before
+  invoking CMake. Compiler, sanitizer, Valgrind, and macOS core-dump options
+  apply to every supported build type. The `san` and `valgrind` modifiers are
+  mutually exclusive. Explicit arguments to `mysql_cmake` come last and can
+  override the selected options.
   Numbered `llvm-N` and `gcc-N` modifiers select the corresponding `MYCLANGN`
-  and `MYGCCN` presets; an undefined preset fails before invoking CMake. If one
+  and `MYGCCN` presets. An undefined preset fails before invoking CMake. If one
   compiler is numbered twice, only the last number counts. A numbered `llvm-N`
   takes precedence over a numbered `gcc-N` wherever either appears. An
   unnumbered `llvm` modifier uses the unversioned compiler unless a numbered
-  modifier is also present.
+  modifier is also present. There is no unnumbered `gcc` preset.
   MySQL configurations always set `CMAKE_C_FLAGS`, including an empty value
   when no workaround applies, so reconfiguration clears obsolete C flags.
 - [fetchworksrc](https://github.com/laurynas-biveinis/dotfiles/blob/master/mysql-work/usr/bin/fetchworksrc):

@@ -24,6 +24,10 @@
 # mysql-test-run options:
 # MTR_EMD: MTR options to preload libeatmydata
 #
+# Exported build defaults:
+# MY_BUILD_DIR_PREFIX (_build-) identifies build directories by name
+# MY_DEFAULT_BUILD_TYPE (debug) is mysql_build's default at the source root
+#
 # User shell functions:
 # - mtr: in a build directory's mysql-test, call mtr with libeatmydata and
 #   some tmpdir
@@ -39,10 +43,12 @@
 # - mysql_cmake: in a build directory, figure out CMake options & run it. Any
 #   arguments will be passed through to CMake. For MySQL before 8.3.0,
 #   downloads Boost to ~/vilniusdb/mysql-boost if missing
-# - mysql_build [type]: configure and build from a source tree or, without
-#   a type, from an existing build directory. Updates Git submodules, calls
-#   mysql_cmake, points the source root's compile_commands.json symlink at
-#   this build and calls mysql_rebuild
+# - mysql_build [type]: configure and build. From the source root, it enters
+#   _build-<type>, creating it if needed, and stays there. In a build
+#   directory, it builds there and rejects a type argument. See
+#   mysql-work/README.md for naming rules. It updates Git submodules, calls
+#   mysql_cmake without arguments, points the source root's
+#   compile_commands.json symlink at this build and calls mysql_rebuild
 # - mysql_build_all: build all build dirs below
 # - mysql_rebuild: run Ninja in a build directory. On macOS, leaves Homebrew's
 #   googletest unlinked and, for MySQL before 8.0.33, temporarily unlinks
@@ -63,10 +69,7 @@ autoload mysql_relink_openssl
 autoload mysql_unlink_googletest
 
 mysql_export_build_defaults() {
-	# The default build type for mysql_build if not in a build dir and no
-	# build type was passed
 	export MY_DEFAULT_BUILD_TYPE="debug"
-	# The prefix for the build directories
 	export MY_BUILD_DIR_PREFIX="_build-"
 }
 
