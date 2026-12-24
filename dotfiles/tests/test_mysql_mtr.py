@@ -8,7 +8,42 @@ from mysql_work_test_utils import run_sourced_zsh
 
 
 class MysqlMtrTest(unittest.TestCase):
-    """Run cleanup in a scratch directory with process and file removal stubbed."""
+    """Run the wrappers in a scratch directory with MTR stubbed."""
+
+    def test_macos_mtr_preserves_asan_options(self):
+        """Caller options must follow the ODR default so they can override it."""
+        with tempfile.TemporaryDirectory() as root:
+            stub = Path(root, "mtr")
+            stub.write_text(
+                '#!/bin/bash\nset -euo pipefail\nprintf "%s\\n" "$ASAN_OPTIONS"\n',
+                encoding="utf-8",
+            )
+            stub.chmod(0o755)
+            result = run_sourced_zsh(
+                r"""
+set -eu
+OSTYPE=darwin
+source "$1"
+mktemp() { print -r -- "$PWD"; }
+unset ASAN_OPTIONS
+mtr main.test
+export ASAN_OPTIONS=halt_on_error=0:detect_odr_violation=1
+mtr main.test
+""",
+                "mysql-mtr-test",
+                cwd=root,
+            )
+        self.assertEqual(
+            (result.returncode, result.stdout.splitlines(), result.stderr),
+            (
+                0,
+                [
+                    "detect_odr_violation=0",
+                    "detect_odr_violation=0:halt_on_error=0:detect_odr_violation=1",
+                ],
+                "",
+            ),
+        )
 
     def check_cmtr(self, files, core_command, tmp_command):
         """Check both cleanup commands and the subsequent test run."""

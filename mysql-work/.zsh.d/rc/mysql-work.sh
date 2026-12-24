@@ -30,7 +30,8 @@
 #
 # User shell functions:
 # - mtr: in a build directory's mysql-test, call mtr with libeatmydata and
-#   some tmpdir
+#   a fresh tmpdir. On macOS, ASAN_OPTIONS can override the default
+#   detect_odr_violation=0
 # - rmtr: in a build directory's mysql-test, rebuild and then call mtr
 # - rm_tmp_mtr: kill -9 all mysql_server_mock and mysqlrouter processes, then
 #   delete all /tmp/mtr-* tmpdirs and the router, mysqld and unique-ID
@@ -1267,7 +1268,9 @@ mtr() {
 		# https://bugs.mysql.com/bug.php?id=116372 is fixed
 		# Remove this workaround once 8.0.44 / 8.4.7 / 9.5.0 are the
 		# oldest supported versions
-		MallocNanoZone=0 ASAN_OPTIONS="detect_odr_violation=0" \
+		# With --sanitize, MTR workers replace ASAN_OPTIONS.
+		MallocNanoZone=0 \
+			ASAN_OPTIONS="detect_odr_violation=0${ASAN_OPTIONS:+:$ASAN_OPTIONS}" \
 			./mtr "${MTR_EMD[@]}" --tmpdir="$mtr_emd_tmp_dir" "$@" || return $?
 	else
 		./mtr "${MTR_EMD[@]}" --tmpdir="$mtr_emd_tmp_dir" "$@" || return $?
