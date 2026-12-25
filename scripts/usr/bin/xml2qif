@@ -285,7 +285,7 @@ class Transaction:
 class XMLTransaction(Transaction):
     """A transaction from XML file."""
 
-    _DMY_DATE_PREFIX = re.compile(r"[0-9]{2}/[0-9]{2}/[0-9]{4}(?:\s|$)")
+    _DMY_DATE_PREFIX = re.compile(r"[0-9]{2}/[0-9]{2}/[0-9]{4}(?=\s|$)")
 
     _XPATH_UNSTRUCTURED = ".//ns:NtryDtls/ns:TxDtls/ns:RmtInf/ns:Ustrd"
     _XPATH_VALUE_DATE = ".//ns:ValDt"
@@ -402,10 +402,9 @@ class XMLTransaction(Transaction):
         if value_date:
             return value_date
 
-        if self._unstructured_info and self._DMY_DATE_PREFIX.match(
-            self._unstructured_info
-        ):
-            date_substr = self._unstructured_info[:10]
+        prefix_match = self._DMY_DATE_PREFIX.match(self._unstructured_info)
+        if prefix_match:
+            date_substr = prefix_match.group()
             try:
                 date_struct = time.strptime(date_substr, "%d/%m/%Y")
             except ValueError as exc:
