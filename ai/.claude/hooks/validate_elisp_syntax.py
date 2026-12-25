@@ -4,8 +4,9 @@
 Claude Code Hook: Elisp Syntax Validator
 =========================================
 This hook validates Emacs Lisp syntax for Write and Edit operations.
-It uses Emacs' check-parens function to ensure well-formed S-expressions.
-If Emacs cannot validate the edit, the hook reports the cause and allows it.
+It denies edits that fail Emacs' check-parens. A replacement can proceed
+with a warning if the original file also fails the check.
+If Emacs cannot check the proposed result, the hook reports why and allows it.
 It runs as a PreToolUse hook configured in ai/.claude/settings.json.
 """
 
@@ -89,6 +90,15 @@ def get_resulting_content(tool_name, tool_input, current_content):
     raise ValueError(f"Unexpected tool name: {tool_name}")
 
 
+def was_already_unbalanced(content):
+    """Only a confirmed pre-existing imbalance overrides a denial."""
+    try:
+        is_valid, _ = validate_elisp_syntax(content)
+    except ValidatorUnavailable:
+        return False
+    return not is_valid
+
+
 def main():
     """Entry point for the Elisp syntax validation hook."""
     try:
@@ -133,21 +143,35 @@ def main():
         sys.exit(1)
 
     if not is_valid:
-        # Block the edit
-        output = {
-            "hookSpecificOutput": {
-                "hookEventName": "PreToolUse",
-                "permissionDecision": "deny",
-                "permissionDecisionReason": (
-                    f"Blocked: This edit would create invalid Elisp syntax. "
-                    f"Emacs check-parens reported: {error_msg}. "
-                    f"Please ensure all parentheses, brackets, and quotes are "
-                    f"balanced. Try again using Edit/Write tools. "
-                    f"DO NOT attempt to make the same edit through any shell "
-                    f"command (sed, awk, etc.)."
-                ),
+        # Only a replacement can inherit an imbalance; whole-file content cannot
+        if tool_input.get("old_string") and was_already_unbalanced(current_content):
+            notice = (
+                f"{file_path} was already unbalanced, and this edit leaves it "
+                f"unbalanced. Emacs check-parens reported: {error_msg}."
+            )
+            # No permissionDecision: the edit goes through the normal permission flow
+            output = {
+                "systemMessage": notice,
+                "hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "additionalContext": notice,
+                },
             }
-        }
+        else:
+            output = {
+                "hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "permissionDecision": "deny",
+                    "permissionDecisionReason": (
+                        f"Blocked: This edit would create invalid Elisp syntax. "
+                        f"Emacs check-parens reported: {error_msg}. "
+                        f"Please ensure all parentheses, brackets, and quotes are "
+                        f"balanced. Try again using Edit/Write tools. "
+                        f"DO NOT attempt to make the same edit through any shell "
+                        f"command (sed, awk, etc.)."
+                    ),
+                }
+            }
         print(json.dumps(output))
         sys.exit(0)
 

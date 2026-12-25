@@ -32,16 +32,13 @@ class ElispSyntaxHookTest(unittest.TestCase):
     def setUp(self):
         self.directory = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.directory)
+        self.file_path = self.directory / "sample.el"
 
-    def run_edit(self, new_string='(message "hello")', isolated=True):
-        """Submit an Elisp edit, by default with an isolated executable search path."""
+    def run_hook(self, tool_name, tool_input, isolated=True):
+        """Submit a tool call, by default with an isolated executable search path."""
         request = {
-            "tool_name": "Edit",
-            "tool_input": {
-                "file_path": str(self.directory / "sample.el"),
-                "old_string": "",
-                "new_string": new_string,
-            },
+            "tool_name": tool_name,
+            "tool_input": {"file_path": str(self.file_path), **tool_input},
         }
         env = {**os.environ, "PATH": str(self.directory)} if isolated else os.environ
         return subprocess.run(
@@ -53,11 +50,27 @@ class ElispSyntaxHookTest(unittest.TestCase):
             check=False,
         )
 
-    def stub_emacs(self, diagnostic, status):
-        """Make Emacs exit with the supplied status and stderr."""
+    def run_edit(self, new_string='(message "hello")', old_string="", isolated=True):
+        """Submit an Elisp edit."""
+        return self.run_hook(
+            "Edit", {"old_string": old_string, "new_string": new_string}, isolated
+        )
+
+    def stub_emacs(self, diagnostic, status, *, unavailable_for=None):
+        """Make Emacs exit with the supplied status and stderr.
+
+        If the first input line is `unavailable_for`, exit without a result instead.
+        """
+        guard = ""
+        if unavailable_for is not None:
+            guard = (
+                "IFS= read -r line\n"
+                f'[ "$line" != {shlex.quote(unavailable_for)} ] || exit 1\n'
+            )
         emacs = self.directory / "emacs"
         emacs.write_text(
-            f"#!/bin/sh\nprintf '%s\\n' {shlex.quote(diagnostic)} >&2\nexit {status}\n",
+            f"#!/bin/sh\nset -eu\n{guard}"
+            f"printf '%s\\n' {shlex.quote(diagnostic)} >&2\nexit {status}\n",
             encoding="utf-8",
         )
         emacs.chmod(0o755)
@@ -124,10 +137,66 @@ class ElispSyntaxHookTest(unittest.TestCase):
         self.assertEqual(result.stdout, "")
         self.assertEqual(result.stderr, "")
 
+    def test_existing_imbalance(self):
+        """An unrelated edit can proceed despite a missing closing parenthesis."""
+        self.file_path.write_text("(defun foo () (bar)", encoding="utf-8")
+        result = self.run_edit("(baz)", old_string="(bar)", isolated=False)
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stderr, "")
+        notice = (
+            f"{self.file_path} was already unbalanced, and this edit leaves it "
+            "unbalanced. Emacs check-parens reported: "
+            "(user-error Unmatched bracket or quote)."
+        )
+        self.assertEqual(
+            json.loads(result.stdout),
+            {
+                "systemMessage": notice,
+                "hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "additionalContext": notice,
+                },
+            },
+        )
+
+    def test_whole_content_imbalance(self):
+        """Unbalanced whole-file content is denied even over an unbalanced file."""
+        content = '(message "hello"'
+        self.file_path.write_text("(defun foo () (bar)", encoding="utf-8")
+        for tool_name, tool_input in (
+            ("Edit", {"old_string": "", "new_string": content}),
+            ("Write", {"content": content}),
+        ):
+            with self.subTest(tool_name=tool_name):
+                self.assert_edit_denied(
+                    self.run_hook(tool_name, tool_input, isolated=False)
+                )
+
     def test_check_parens_failure(self):
         """A real check-parens error denies the edit and reports the syntax problem."""
-        result = self.run_edit('(message "hello"', isolated=False)
+        self.assert_edit_denied(self.run_edit('(message "hello"', isolated=False))
+
+    def test_new_imbalance(self):
+        """Removing a closing parenthesis from a balanced file is denied."""
+        self.file_path.write_text("(defun foo () (bar))", encoding="utf-8")
+        result = self.run_edit("(bar", old_string="(bar)", isolated=False)
+        self.assert_edit_denied(result)
+
+    def test_original_check_unavailable(self):
+        """Keep the denial when Emacs cannot check the original file."""
+        original = "(defun foo () (bar))"
+        self.file_path.write_text(original + "\n", encoding="utf-8")
+        self.stub_emacs(
+            "SYNTAX_ERROR: (user-error Unmatched bracket or quote)",
+            1,
+            unavailable_for=original,
+        )
+        self.assert_edit_denied(self.run_edit("(bar", old_string="(bar)"))
+
+    def assert_edit_denied(self, result):
+        """Check that the denial includes the Emacs diagnostic."""
         self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stderr, "")
         decision = json.loads(result.stdout)["hookSpecificOutput"]
         self.assertEqual(decision["permissionDecision"], "deny")
         self.assertIn(
