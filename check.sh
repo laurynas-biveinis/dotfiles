@@ -415,7 +415,7 @@ else
 	ERRORS=$((ERRORS + 1))
 fi
 
-echo -n "Checking YAML formatting... $(echo .github/workflows/*.yml) gh/.config/gh/hosts.yml"
+echo -n "Checking YAML formatting... $(echo .github/workflows/*.yml) gh/.config/gh/hosts.yml "
 if prettier --log-level warn --check .github/workflows/*.yml gh/.config/gh/hosts.yml; then
 	echo "OK!"
 else
