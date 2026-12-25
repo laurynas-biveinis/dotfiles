@@ -445,10 +445,12 @@ class ProcessTransactionsTest(unittest.TestCase):
         ):
             XML2QIF.process_transactions(root, rules, self.config_path, output)
 
-    def _process_expecting_error(self, owner, name, side_effect, expected_error):
-        """Return the exception and stdout from processing the unmatched entry."""
+    def _process_expecting_error(
+        self, owner, name, side_effect, expected_error, document_xml=_DOCUMENT_XML
+    ):
+        """Return the exception and stdout from processing the document."""
         rules = RULES.load_rule_config(self.config_path)
-        root = ET.fromstring(self._DOCUMENT_XML)
+        root = ET.fromstring(document_xml)
         captured = io.StringIO()
         with (
             unittest.mock.patch.object(owner, name, side_effect=side_effect),
@@ -460,9 +462,12 @@ class ProcessTransactionsTest(unittest.TestCase):
 
     def test_invalid_transaction_names_entry(self):
         """A malformed entry reports its one-based position and the cause."""
-        rules = RULES.load_rule_config(self.config_path)
-        root = ET.fromstring(
-            _document_envelope(
+        exc, _ = self._process_expecting_error(
+            XML2QIF,
+            "suggest_and_confirm_rule",
+            AssertionError("Unexpected rule suggestion"),
+            ValueError,
+            document_xml=_document_envelope(
                 _entry_xml(
                     "<RltdPties><Dbtr><Nm>FIRST</Nm></Dbtr></RltdPties>",
                     "10.00",
@@ -470,21 +475,11 @@ class ProcessTransactionsTest(unittest.TestCase):
                     "NTAV",
                 )
                 + _entry_xml("<RmtInf></RmtInf>", "10.00", family="XBCT")
-            )
+            ),
         )
-        with (
-            unittest.mock.patch.object(
-                XML2QIF,
-                "suggest_and_confirm_rule",
-                side_effect=AssertionError("Unexpected rule suggestion"),
-            ),
-            contextlib.redirect_stdout(io.StringIO()),
-            self.assertRaisesRegex(
-                ValueError,
-                r"^Entry 2: Unrecognized PaymentsTransactionFamily code 'XBCT'$",
-            ),
-        ):
-            XML2QIF.process_transactions(root, rules, self.config_path, io.StringIO())
+        self.assertRegex(
+            str(exc), r"^Entry 2: Unrecognized PaymentsTransactionFamily code 'XBCT'$"
+        )
 
     def test_accepted_suggestion_reloads_rules_and_writes_qif(self):
         """An unmatched transaction triggers the suggestion flow, and after
