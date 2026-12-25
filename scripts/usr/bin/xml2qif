@@ -6,8 +6,8 @@ intent to import them to Banktivity.
 
 Dates use the value date, then a leading dd/mm/yyyy date in unstructured
 remittance info, then the booking date. Value and booking dates accept both
-<Dt> and <DtTm>. For <DtTm>, the QIF uses the calendar date as written,
-without time zone conversion.
+<Dt> and <DtTm>. The QIF uses the calendar date as written, without time
+zone conversion.
 
 The remittance prefix may stand alone or precede whitespace. The remaining
 text may span lines. An invalid prefix date stops conversion with an error.
@@ -390,11 +390,11 @@ class XMLTransaction(Transaction):
     @classmethod
     def _get_choice_date(cls, xml_obj, xpath):
         """Read the calendar date from a CAMT DateAndDateTimeChoice."""
-        date = cls._node_text(xml_obj.find(f"{xpath}/ns:Dt", NS))
-        if date:
-            return date
-        timestamp = cls._node_text(xml_obj.find(f"{xpath}/ns:DtTm", NS))
-        return timestamp[:10] if timestamp else None
+        for tag in ("Dt", "DtTm"):
+            text = cls._node_text(xml_obj.find(f"{xpath}/ns:{tag}", NS))
+            if text:
+                return text[:10]
+        return None
 
     def _get_transaction_date(self, xml_obj):
         """Get the transaction date from the XML."""

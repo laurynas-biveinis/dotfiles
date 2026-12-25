@@ -309,6 +309,11 @@ class XMLTransactionDateTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Invalid date prefix '31/02/2025'"):
             _transaction_from_xml("<RmtInf><Ustrd>31/02/2025 CARD</Ustrd></RmtInf>")
 
+    def test_booking_date_drops_time_zone_suffix(self):
+        """A time zone on <Dt> must not appear in the QIF date."""
+        transaction = _transaction_with_booking_date("<Dt>2026-06-11+02:00</Dt>")
+        self.assertEqual(transaction.date, "2026-06-11")
+
     def test_booking_timestamp_preserves_calendar_date(self):
         """A booking timestamp supplies its date as written, without time zone
         conversion."""
