@@ -784,13 +784,10 @@ class SuggestAndConfirmRuleTest(unittest.TestCase):
 
     def test_eof_on_input(self):
         """Closed stdin counts as a decline and leaves the config unchanged."""
-
-        def raise_eof(_prompt):
-            """Simulate stdin closing at the confirmation prompt."""
-            raise EOFError
-
         with self.assertRaises(RULES.MissingRuleError):
-            self._suggest_and_confirm(suggest_json(), raise_eof)
+            self._suggest_and_confirm(
+                suggest_json(), unittest.mock.Mock(side_effect=EOFError)
+            )
         self.assertEqual(self._read_config(), CONFIG_TEXT)
 
     def test_punt_response(self):
@@ -840,13 +837,10 @@ class SuggestAndConfirmRuleTest(unittest.TestCase):
 
     def test_eof_on_edit_input(self):
         """Closed stdin during an edit counts as a decline."""
-
-        def raise_eof(_prompt):
-            """Simulate stdin closing at the confirmation prompt."""
-            raise EOFError
-
         with self.assertRaises(RULES.MissingRuleError):
-            self._suggest_and_confirm(edit_json(), raise_eof)
+            self._suggest_and_confirm(
+                edit_json(), unittest.mock.Mock(side_effect=EOFError)
+            )
         self.assertEqual(self._read_config(), CONFIG_TEXT)
 
     def test_edit_prints_before_and_after(self):
