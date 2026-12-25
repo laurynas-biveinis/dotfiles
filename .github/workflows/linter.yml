@@ -52,5 +52,5 @@ jobs:
           VALIDATE_GIT_COMMITLINT: false
           # Conflicts with black (both are Python formatters)
           VALIDATE_PYTHON_RUFF_FORMAT: false
-          # Redundant with PYTHON_RUFF which covers all flake8 rules
+          # Overlaps PYTHON_RUFF and black
           VALIDATE_PYTHON_FLAKE8: false
