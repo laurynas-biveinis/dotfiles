@@ -31,10 +31,10 @@ export ASDF_PYTHON_VERSION="${ASDF_PYTHON_VERSION:-system}"
 # SUPER_LINTER_EXCLUDES is the one place FILTER_REGEX_EXCLUDE is mirrored; see
 # its comment below.
 #
-# The same green-local/red-CI asymmetry exists one level up, at the stage set
-# and the linter configs, where no file list can close it: super-linter also
-# runs codespell, which has no stage here, and runs pylint against its own
-# bundled .python-lint rather than this repo's defaults. Ruff shares CI's
+# Even with identical file lists, checks can pass here and fail in CI.
+# Super-Linter runs linters with no local stage, such as codespell and
+# Checkov. For pylint, Super-Linter uses its bundled .python-lint while
+# the local stage uses pylint's built-in defaults. Ruff shares CI's
 # config, but that config pins neither the rule selection nor target-version,
 # so a local Ruff whose version differs from the CI image's applies its own
 # default rule set and target Python version.
