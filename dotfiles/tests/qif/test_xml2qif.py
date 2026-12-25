@@ -433,9 +433,11 @@ class ProcessTransactionsTest(unittest.TestCase):
         self.config_path = os.path.join(tmp_dir, "xml2qifrc")
         write_text(self.config_path, CONFIG_TEXT)
 
-    def _process_accepting_suggestion(self, root, rules, output, **mock_kwargs):
-        """Run process_transactions with the codex suggestion mocked per
-        MOCK_KWARGS and the confirmation prompt auto-accepted."""
+    def _process_accepting_suggestion(self, document_xml=_DOCUMENT_XML, **mock_kwargs):
+        """Return the QIF text after accepting the mocked Codex suggestion."""
+        rules = RULES.load_rule_config(self.config_path)
+        root = ET.fromstring(document_xml)
+        output = io.StringIO()
         with (
             unittest.mock.patch.object(
                 SUGGEST, "run_codex_rule_suggestion", **mock_kwargs
@@ -444,6 +446,7 @@ class ProcessTransactionsTest(unittest.TestCase):
             contextlib.redirect_stdout(io.StringIO()),
         ):
             XML2QIF.process_transactions(root, rules, self.config_path, output)
+        return output.getvalue()
 
     def _process_expecting_error(
         self, owner, name, side_effect, expected_error, document_xml=_DOCUMENT_XML
@@ -485,14 +488,9 @@ class ProcessTransactionsTest(unittest.TestCase):
         """An unmatched transaction triggers the suggestion flow, and after
         the accepted rule is inserted and reloaded, the transaction is
         converted with it."""
-        rules = RULES.load_rule_config(self.config_path)
-        root = ET.fromstring(self._DOCUMENT_XML)
-        output = io.StringIO()
-        self._process_accepting_suggestion(
-            root, rules, output, return_value=suggest_json()
-        )
+        qif = self._process_accepting_suggestion(return_value=suggest_json())
         self.assertEqual(
-            output.getvalue(),
+            qif,
             "D2026-06-11\nT-10.00\nPNew Payee\nLNew:Category\n^\n",
         )
         reloaded_config = configparser.ConfigParser(interpolation=None)
@@ -505,9 +503,8 @@ class ProcessTransactionsTest(unittest.TestCase):
         inserted rule is converted directly from the reloaded in-memory
         rules. The single-element mock would raise StopIteration if a stale
         rule set sent the second transaction into the suggestion flow."""
-        rules = RULES.load_rule_config(self.config_path)
-        root = ET.fromstring(
-            _document_envelope(
+        qif = self._process_accepting_suggestion(
+            document_xml=_document_envelope(
                 _entry_xml(
                     "<RltdPties><Dbtr><Nm>NEW</Nm></Dbtr></RltdPties>",
                     "10.00",
@@ -520,14 +517,11 @@ class ProcessTransactionsTest(unittest.TestCase):
                     "RCDT",
                     "NTAV",
                 )
-            )
-        )
-        output = io.StringIO()
-        self._process_accepting_suggestion(
-            root, rules, output, side_effect=[suggest_json()]
+            ),
+            side_effect=[suggest_json()],
         )
         self.assertEqual(
-            output.getvalue(),
+            qif,
             "D2026-06-11\nT-10.00\nPNew Payee\nLNew:Category\n^\n"
             "D2026-06-11\nT-20.00\nPNew Payee\nLNew:Category\n^\n",
         )
