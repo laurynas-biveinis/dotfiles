@@ -80,6 +80,13 @@ def _transaction_with_value_date(date_element, tx_details="<RmtInf></RmtInf>"):
     return XML2QIF.XMLTransaction(ET.fromstring(entry))
 
 
+def _transaction_with_booking_date(date_element):
+    """Build a transaction whose only date source is <BookgDt>."""
+    entry = _entry_xml("<RmtInf/>", namespaced=True)
+    before, after = entry.split("<Dt>2026-06-11</Dt>")
+    return XML2QIF.XMLTransaction(ET.fromstring(f"{before}{date_element}{after}"))
+
+
 def _document_envelope(entries):
     """Wrap pre-built <Ntry> elements in the camt.053
     Document/BkToCstmrStmt/Stmt envelope."""
@@ -274,10 +281,12 @@ class XMLTransactionDateTest(unittest.TestCase):
 
     def test_value_date_beats_unstructured_date_prefix(self):
         """A value date takes precedence over both other date sources."""
-        transaction = _transaction_with_value_date(
-            "<Dt>2026-01-02</Dt>", "<RmtInf><Ustrd>25/12/2025 CARD</Ustrd></RmtInf>"
-        )
-        self.assertEqual(transaction.date, "2026-01-02")
+        for date_element in ("<Dt>2026-01-02</Dt>", "<DtTm>2026-01-02T10:00:00</DtTm>"):
+            with self.subTest(date_element=date_element):
+                transaction = _transaction_with_value_date(
+                    date_element, "<RmtInf><Ustrd>25/12/2025 CARD</Ustrd></RmtInf>"
+                )
+                self.assertEqual(transaction.date, "2026-01-02")
 
     def test_unstructured_date_prefix_accepts_whitespace_or_end(self):
         """Whitespace or the end of the text delimits the prefix; what follows
@@ -300,25 +309,36 @@ class XMLTransactionDateTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Invalid date prefix '31/02/2025'"):
             _transaction_from_xml("<RmtInf><Ustrd>31/02/2025 CARD</Ustrd></RmtInf>")
 
-    def test_all_date_sources_empty_raises(self):
-        """An empty <BookgDt><Dt/></BookgDt> with no other date source must
-        fail loud like an absent node, never yield None, which would silently
-        corrupt the QIF output as a DNone record."""
-        entry = _entry_xml("<RmtInf></RmtInf>", namespaced=True).replace(
-            "<Dt>2026-06-11</Dt>", "<Dt/>"
+    def test_booking_timestamp_preserves_calendar_date(self):
+        """A booking timestamp supplies its date as written, without time zone
+        conversion."""
+        # Already the next day in UTC and in every inhabited time zone.
+        transaction = _transaction_with_booking_date(
+            "<DtTm>2026-06-11T23:30:00-12:00</DtTm>"
         )
-        with self.assertRaisesRegex(ValueError, "transaction date"):
-            XML2QIF.XMLTransaction(ET.fromstring(entry))
+        self.assertEqual(transaction.date, "2026-06-11")
+
+    def test_all_date_sources_empty_raises(self):
+        """An empty <Dt/> or <DtTm/> in <BookgDt> with no other date source
+        must fail loud like an absent node, never yield None, which would
+        silently corrupt the QIF output as a DNone record."""
+        for date_element in ("<Dt/>", "<DtTm/>"):
+            with (
+                self.subTest(date_element=date_element),
+                self.assertRaisesRegex(ValueError, "transaction date"),
+            ):
+                _transaction_with_booking_date(date_element)
 
     def test_all_date_sources_whitespace_raises(self):
-        """A whitespace-only <BookgDt><Dt> </Dt></BookgDt> with no other date
+        """A whitespace-only <Dt> or <DtTm> in <BookgDt> with no other date
         source is as missing as an empty one and must fail loud, never yield
         a blank date in the QIF output."""
-        entry = _entry_xml("<RmtInf></RmtInf>", namespaced=True).replace(
-            "<Dt>2026-06-11</Dt>", "<Dt> </Dt>"
-        )
-        with self.assertRaisesRegex(ValueError, "transaction date"):
-            XML2QIF.XMLTransaction(ET.fromstring(entry))
+        for date_element in ("<Dt> </Dt>", "<DtTm> </DtTm>"):
+            with (
+                self.subTest(date_element=date_element),
+                self.assertRaisesRegex(ValueError, "transaction date"),
+            ):
+                _transaction_with_booking_date(date_element)
 
 
 class MissingRuleErrorMessageTest(unittest.TestCase):

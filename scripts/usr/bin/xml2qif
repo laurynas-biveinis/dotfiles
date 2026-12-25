@@ -5,9 +5,12 @@ Currently tested banks are Citadele and Luminor. The QIFs are produced with the
 intent to import them to Banktivity.
 
 Dates use the value date, then a leading dd/mm/yyyy date in unstructured
-remittance info, then the booking date. The prefix may stand alone or precede
-whitespace; the remaining text may span lines. An invalid prefix date stops
-conversion with an error.
+remittance info, then the booking date. Value and booking dates accept both
+<Dt> and <DtTm>. For <DtTm>, the QIF uses the calendar date as written,
+without time zone conversion.
+
+The remittance prefix may stand alone or precede whitespace. The remaining
+text may span lines. An invalid prefix date stops conversion with an error.
 
 Transaction parsing errors identify the entry by its position among all
 entries in the input file, starting at 1, followed by the underlying error.
@@ -285,8 +288,8 @@ class XMLTransaction(Transaction):
     _DMY_DATE_PREFIX = re.compile(r"[0-9]{2}/[0-9]{2}/[0-9]{4}(?:\s|$)")
 
     _XPATH_UNSTRUCTURED = ".//ns:NtryDtls/ns:TxDtls/ns:RmtInf/ns:Ustrd"
-    _XPATH_VALUE_DATE = ".//ns:ValDt/ns:Dt"
-    _XPATH_BOOKING_DATE = ".//ns:BookgDt/ns:Dt"
+    _XPATH_VALUE_DATE = ".//ns:ValDt"
+    _XPATH_BOOKING_DATE = ".//ns:BookgDt"
     _XPATH_AMOUNT = ".//ns:Amt"
     _XPATH_CREDITOR = ".//ns:NtryDtls/ns:TxDtls/ns:RltdPties/ns:Cdtr/ns:Nm"
     _XPATH_DEBITOR = ".//ns:NtryDtls/ns:TxDtls/ns:RltdPties/ns:Dbtr/ns:Nm"
@@ -384,9 +387,18 @@ class XMLTransaction(Transaction):
         # start-anchored match
         return cls._node_text(xml_obj.find(cls._XPATH_UNSTRUCTURED, NS)) or ""
 
+    @classmethod
+    def _get_choice_date(cls, xml_obj, xpath):
+        """Read the calendar date from a CAMT DateAndDateTimeChoice."""
+        date = cls._node_text(xml_obj.find(f"{xpath}/ns:Dt", NS))
+        if date:
+            return date
+        timestamp = cls._node_text(xml_obj.find(f"{xpath}/ns:DtTm", NS))
+        return timestamp[:10] if timestamp else None
+
     def _get_transaction_date(self, xml_obj):
         """Get the transaction date from the XML."""
-        value_date = self._node_text(xml_obj.find(self._XPATH_VALUE_DATE, NS))
+        value_date = self._get_choice_date(xml_obj, self._XPATH_VALUE_DATE)
         if value_date:
             return value_date
 
@@ -402,7 +414,7 @@ class XMLTransaction(Transaction):
                 ) from exc
             return time.strftime("%Y-%m-%d", date_struct)
 
-        booking_date = self._node_text(xml_obj.find(self._XPATH_BOOKING_DATE, NS))
+        booking_date = self._get_choice_date(xml_obj, self._XPATH_BOOKING_DATE)
         if booking_date:
             return booking_date
 
