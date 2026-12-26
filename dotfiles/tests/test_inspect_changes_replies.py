@@ -41,6 +41,7 @@ class ConfinementTest(RepliesTestCase):
             ("draft-write", "1", "--reply", draft, "R1-001"),
             ("verify-record", "R1-001", verdict_reply),
             ("match-known", "R1-001"),
+            ("analysis-duplicate", "R1-002", "R1-001"),
             ("analysis-record", "R1-001", analysis),
             ("analysis-skip", "R1-001"),
             ("pending-analysis",),

@@ -73,6 +73,18 @@ def block(heading, bullets):
     return "\n".join(lines) + "\n"
 
 
+def verdict_summary(record):
+    """Identify a verdict's outcome and location in one line."""
+    confidence = confidence_text(record["final_confidence"])
+    if record["outcome"] == "drop":
+        return f"drop {confidence} — {first_line(record['reason'])}"
+    return (
+        f"keep {record['final_severity']} {record['final_provenance']} "
+        f"{confidence} — {first_line(record['final_location'])} — "
+        f"{first_line(record['final_title'])}"
+    )
+
+
 def render_proposal(record):
     """Render a batch proposal as a Markdown block for dedup."""
     return block(
@@ -227,3 +239,25 @@ def render_finding(record, body):
         trimmed = body.strip("\n")
         text += "\n" + close_fence(f"#### Analysis: {finding}\n\n{trimmed}\n")
     return text
+
+
+def finding_order(record):
+    """Sort off-path findings last, then by round, number and exact spelling."""
+    round_index, number = record["id"][1:].split("-")
+    off_path = record["final_provenance"] == "pre-existing-off-path"
+    return (off_path, int(round_index), int(number), record["id"])
+
+
+def severity_tiers(listed, records):
+    """Return the three severity sections, findings ordered within each."""
+    bodies = {r["id"]: r["body"] for r in records if r["kind"] == "analysis"}
+    pieces = []
+    for severity, title in TIERS:
+        tier = sorted(
+            (r for r in listed if r["final_severity"] == severity), key=finding_order
+        )
+        pieces.append(f"## {title}\n")
+        pieces.extend(
+            [render_finding(r, bodies.get(r["id"])) for r in tier] or ["None.\n"]
+        )
+    return pieces

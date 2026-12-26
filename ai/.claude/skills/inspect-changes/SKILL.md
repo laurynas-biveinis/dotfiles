@@ -500,8 +500,8 @@ The review is produced in four phases. The top-level skill is the
 the reply files below. The review records the script keeps are JSON Lines, one
 record per line: the draft files `/tmp/inspect-changes-<topic>-draft-<N>.jsonl`
 (findings), the verdicts files `…-verdicts-<round>.jsonl`, the analyses file
-`…-analyses.jsonl` (`known`, `analysis`, `rejected`, `corrected` or `skipped`)
-and the proposal batches `…-batch-<n>.jsonl`. Files are append-only
+`…-analyses.jsonl` (`known`, `duplicate`, `analysis`, `rejected`, `corrected` or
+`skipped`) and the proposal batches `…-batch-<n>.jsonl`. Files are append-only
 with the following exceptions. The state file's `claim` placeholder is replaced
 once, by the review basis; later writes append. A caller-reconciled resume
 rewrites `/tmp/inspect-changes-<topic>-limitations.md` per
@@ -542,7 +542,8 @@ to run them.
 `invalid: <reason>` marks an unusable reply. `refused: <reason>` means the call
 would break append-only or analyze-once, record a second verdict for a finding,
 record a verdict for a finding no draft holds, record an analysis or skip for a
-finding with no kept verdict, match a known finding without an off-path keep
+finding with no kept verdict, mark a duplicate without a higher-ranked
+live keep, match a known finding without an off-path keep
 or a matching snapshot entry, append to a draft whose round already has a
 verdict, write outside `/tmp/inspect-changes-*`, use a prefix whose parent
 directory is missing, is a file or cannot be reached, listed or written, name a
@@ -697,10 +698,10 @@ has converged — and is hard-bounded in any case by the 50-iteration cap (see
 Phase 2).
 
 Verification decides `keep` or `drop` for every drafted finding. Set aside
-verified matches to known findings before analysis. Analysis may **reject** a
-remaining finding if deeper study proves it a false positive. It cannot
-resurrect a dropped finding. It may also **correct** a surviving finding's
-severity, confidence, or provenance, which never removes it.
+verified matches to known findings and duplicates before analysis. Analysis
+may **reject** a remaining finding if deeper study proves it a false positive.
+It cannot resurrect a dropped finding. It may also **correct** a surviving
+finding's severity, confidence, or provenance, which never removes it.
 
 **Raw-findings corpus.** Read and apply the
 [shared prior-draft guidance](references/prior-drafts.md) throughout the
@@ -712,10 +713,9 @@ draft record is untouched and remains in the corpus.)
 **Unified dedup.** Whenever any source yields candidate new findings — a
 verifier's or analyst's `proposed_findings`, or a fresh
 `inspect-changes-step` re-run — apply the authoritative gate in the shared
-guidance. A dropped duplicate needs no corpus entry of its own: the surviving
-occurrence it duplicates — whether a prior corpus finding or this batch's first
-occurrence once written — is its anchor for every future pass. Every source is
-gated identically.
+guidance. A duplicate caught before verification needs no corpus entry of its
+own. Its first occurrence anchors future passes once written. Every source
+is gated identically.
 
 With a known-findings snapshot, the gate also drops a candidate drafted
 `pre-existing-off-path` that identifies the same defect at the same location as
@@ -759,6 +759,30 @@ matched** lists each known entry once, so a further match to a listed entry
 shows only in the Counts line. If the script refuses the known side, recopy it
 from the snapshot and run `match-known` once more; a keep still unmatched goes
 to analysis.
+
+**Verified duplicates.** Verification can narrow a distinct or bundled draft
+to a claim already in the review. Each time Phase 2 ends, by convergence or at
+the iteration cap, compare every pending keep with the live keeps ranked above
+it. Analyzed and skipped keeps remain live. Exclude findings marked `rejected`,
+`known` or `duplicate`. A known off-path match must still allow on-path
+reassessment.
+
+Rank introduced and on-path keeps above off-path ones, since callers fix the
+former and only file the latter. Judge provenance after any `corrected`
+record. Within each group, rank by numeric (round, finding number), lowest
+first, then by the full ID in ascending text order.
+
+Work in rank order. Read both verdicts' `final_observation` and
+`final_location`. If the pending keep's entire settled claim describes the
+same defect at the same location, even in different words, immediately run
+`analysis-duplicate <prefix> <lower-ranked-ID> <higher-ranked-ID>` with the
+highest-ranked live match. Keep a finding that still identifies a distinct
+defect. Only the survivor needs analysis, and its rejection covers the whole
+claim.
+
+A keep already analyzed or skipped is final: it stays listed even when a later
+keep outranks it, and a later duplicate does not change its severity or
+provenance.
 
 `<slug>` is a 1–3-word kebab-case slug derived from the diff (module name,
 feature, or commit subject). Run `claim /tmp/inspect-changes-<slug>`: it picks
@@ -1009,24 +1033,28 @@ are named in the caller message; the abort is still a single event.
 
 **Reading persisted analyses.** `/tmp/inspect-changes-<topic>-analyses.jsonl`
 holds one record per line, of kind `known` (with the matched known side),
+`duplicate` (with `of` naming the survivor),
 `analysis` (with its `body`, and `"provisional": true` for a fallback),
 `rejected` (with its `reason`), `corrected` (with the corrected fields and
 `rationale`), or `skipped`.
 
 After verification converges, run `pending-analysis <prefix>`. It lists keeps
 across all rounds with their verdict files, excluding IDs with a `known`,
-`analysis`, `skipped`, or `rejected` record. On resume, finish **Verified
-match** for pending keeps before dispatch and refresh the list.
+`duplicate`, `analysis`, `skipped`, or `rejected` record. On resume, finish
+**Verified match** for pending keeps before dispatch. Then apply **Verified
+duplicates** and refresh the list.
 Spawn one `inspect-changes-analyze` subagent **per pending finding**, in
 parallel — one message, multiple Agent calls (per the dispatch convention
 above). That skill holds the per-finding analysis contract; each subagent's
 inputs are the finding's ID and its verdict file,
-`/tmp/inspect-changes-<topic>-verdict-<ID>.json`, the scope as a Git command,
-the pre-image baseline, the paths of the prior draft files that exist, for
-dedup, any experiment results (the matching `EXP` blocks) for that finding, the
-same verbatim caller requirements, if present, its reply path, and — only for an
-alongside-analysis re-spawn — the invocation mode `alongside` and the path of
-the reply holding the complete latest provisional analysis. Also pass the explicit
+`/tmp/inspect-changes-<topic>-verdict-<ID>.json`, the verdict files of any
+duplicates whose `of` names it, the scope as a Git command, the pre-image
+baseline, the paths of the prior draft files that exist, for dedup,
+any experiment results (the matching `EXP` blocks) for that finding or those
+duplicates, the same verbatim caller requirements, if present, its reply path,
+and — only for an alongside-analysis re-spawn — the invocation mode `alongside`
+and the path of the reply holding the complete latest provisional analysis. Also
+pass the explicit
 WIP placement mode for an unborn HEAD, or — when committed placement applies
 (computed below) — the stack as a list of SHA +
 subject, which may be empty, the blame-target revision `REV`, and the rebase
@@ -1213,8 +1241,8 @@ whole reply over it would trade a rendered field for an analysis or a proven
 false positive. The analyze skill's own prohibitions stay as authoring guidance.
 
 The append-only file `/tmp/inspect-changes-<topic>-analyses.jsonl` is written
-solely by the top-level, through `match-known`, `analysis-record` and
-`analysis-skip`.
+solely by the top-level, through `match-known`, `analysis-duplicate`,
+`analysis-record` and `analysis-skip`.
 Phase 4 reads the bodies and records back from this file rather than from
 memory, so a body produced in an early pass survives intact across any
 number of later verify⇄analyze rounds. Invalid replies enter a retry set;
@@ -1360,7 +1388,9 @@ Summary).
 Run the [repository-state check](references/repository-state.md#check-boundaries)
 before assembly, and again before writing the report straight to its final
 path; return it once. Its drift-stop path assembles only previously accepted
-evidence, under the basis in effect before the stop.
+evidence, under the basis in effect before the stop. Only recorded duplicate
+links take effect. If a stop prevents completing duplicate checks, including
+on resume, flag the pending checks and possible repeats in the Summary.
 
 Write the Summary's prose to `/tmp/inspect-changes-<topic>-summary.md`: the
 2–4 sentences and every Summary item below that only the orchestration knows,
@@ -1377,7 +1407,7 @@ present, every
 `draft-<round>.jsonl` and `verdicts-<round>.jsonl` file, and the records in
 `/tmp/inspect-changes-<topic>-analyses.jsonl` (see **Reading persisted
 analyses** above). It renders every kept finding **except those with a
-`known` or `rejected` record** in the severity tiers,
+`known`, `duplicate` or `rejected` record** in the severity tiers,
 appending to your prose the limitations file's entries and the Summary counts
 the files settle. The report has this structure:
 
@@ -1458,7 +1488,8 @@ Completion limitations:
 file's entries verbatim>
 
 Counts: <appended by `assemble`: total drafted; total kept by verification
-(including verified matches); total dropped;
+(including verified matches and duplicates); total dropped;
+duplicates and their surviving IDs, when present;
 findings rejected on analysis;
 total analyzed; analyses skipped, after retry exhaustion or a pure-deferral cap
 stop; analyses recorded from a provisional body; the count of findings listed
@@ -1489,16 +1520,15 @@ aside as verified matches and the count of known findings matched>
   its reasoning in the review states it in the analysis body, which is. A
   correction never removes a finding: one that drops confidence below 50 still
   appears.
-- **Inline analysis.** For each kept finding, render its `analysis` record's
+- **Inline analysis.** For each listed finding, render its `analysis` record's
   body verbatim under an `#### Analysis: <ID>` heading immediately after the
   `Suggested action:` bullet, closing any fenced block the body leaves open so
   it cannot swallow the findings after it. The analysis step asks for
   bold-paragraph labels instead of `#`-prefixed headings (see the
   `inspect-changes-analyze` skill); nothing enforces that, so a body that uses
   headings anyway is rendered as written, and only the report's outline suffers.
-  If a kept finding has no
-  analysis body in the file (only a `skipped`, `rejected` or `known` record, or
-  nothing), omit the analysis for that finding.
+  Omit the analysis for a listed finding with only a `skipped` record or no
+  record.
 - Group by final severity (Critical → Important → Suggestion).
   Within a severity tier, sort findings whose final provenance is
   `pre-existing-off-path` after all others — they are the only tier members the
@@ -1514,6 +1544,9 @@ aside as verified matches and the count of known findings matched>
 - Findings with a `known` record (verified matches) do **not** appear in the
   severity tiers either, even though their verdict is `keep`; **Known findings
   matched** lists only the first verified match per known entry.
+- Findings with a `duplicate` record do **not** appear in the severity tiers
+  either, even though their verdict is `keep`; the Counts line lists each beside
+  its survivor.
 
 Do **not** modify the reviewed code. Return the **Result contract** envelope
 with the final file path and summary. Leave all intermediate files in place

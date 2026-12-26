@@ -6,13 +6,14 @@ supplied, read every file before proposing any new finding.
 
 The two tiers that dedup hold different evidence, so they apply different tests.
 A subagent holds no corpus finding's fate, except that an analyst holds the
-verdict of the one finding it is analyzing, and its check is a best-effort noise
-reducer. The top-level review is the sole authoritative deduplication gate: it
-checks every candidate against the corpus and then within the current batch,
-preserving the first occurrence and dropping later duplicates, and it alone
-holds each corpus finding's outcome — the `outcome` of its record in the round's
-`verdicts-<round>.jsonl` file, and the `rejected` records in the analyses file,
-since a rejected finding's own verdict reads `keep`.
+verdicts of the finding it is analyzing and of its verified duplicates, and its
+check is a best-effort noise reducer. The top-level review is the sole
+authoritative deduplication gate: it checks every candidate against the corpus
+and then within the current batch, preserving the first occurrence and dropping
+later duplicates, and it alone holds each corpus finding's outcome — the
+`outcome` of its record in the round's `verdicts-<round>.jsonl` file and the
+analyses file's dispositions. A rejection, known match or duplicate leaves the
+original verdict at `keep`.
 
 **As a subagent**, suppress a proposal that makes the same claim as a corpus
 finding, judged semantically rather than by literal field equality. Where it
@@ -34,6 +35,12 @@ reading it off a drop reason — fails the second: nothing there is reviewable, 
 every claim at that location stays suppressed. Neither carve-out reaches a
 genuinely distinct defect at an occupied location, which the rule above never
 suppressed.
+
+The top level checks for **Verified duplicates** again after verification.
+Each `duplicate` record's `of` names the survivor. At the gate, count the
+whole group as one settled claim governed by the survivor's disposition, so a
+duplicate cannot use up the allowance for a materially different claim after a
+rejection.
 
 Read settlement as of the moment you run and do not reopen it: at Phase 2's gate
 a kept finding has not reached analysis yet, so it counts as still in the

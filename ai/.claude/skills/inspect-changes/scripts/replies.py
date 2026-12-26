@@ -24,12 +24,13 @@ from rendering import (  # noqa: E402, RUF100  # pylint: disable=wrong-import-po
     TIERS,
     claim_text,
     confidence_text,
-    first_line,
+    finding_order,
     known_sides,
-    render_finding,
     render_known_matches,
     render_proposal,
     render_request,
+    severity_tiers,
+    verdict_summary,
 )
 from reply_file import (  # noqa: E402, RUF100  # pylint: disable=wrong-import-position
     InvalidReply,
@@ -431,18 +432,6 @@ def validate_verdict(finding, verdict):
     return record
 
 
-def verdict_summary(record):
-    """Identify a verdict's outcome and location in one line."""
-    confidence = confidence_text(record["final_confidence"])
-    if record["outcome"] == "drop":
-        return f"drop {confidence} — {first_line(record['reason'])}"
-    return (
-        f"keep {record['final_severity']} {record['final_provenance']} "
-        f"{confidence} — {first_line(record['final_location'])} — "
-        f"{first_line(record['final_title'])}"
-    )
-
-
 def round_file(prefix, kind, round_index):
     """Return a round's file of a kind (draft, verdicts, batch)."""
     return f"{prefix}-{kind}-{round_index}.jsonl"
@@ -573,7 +562,7 @@ def analysis_records(prefix):
 
 
 def dispositions(prefix):
-    """Map each settled ID to its analysis, rejection, skip or known match."""
+    """Map each settled ID to its disposition, ignoring corrections."""
     return {
         r["id"]: r["kind"] for r in analysis_records(prefix) if r["kind"] != "corrected"
     }
@@ -583,7 +572,8 @@ def require_pending(prefix, finding):
     """Return the kept verdict, refusing a second disposition for a finding."""
     done = dispositions(prefix)
     if finding in done:
-        action = "matched" if done[finding] == "known" else "analyzed"
+        actions = {"known": "matched", "duplicate": "a duplicate"}
+        action = actions.get(done[finding], "analyzed")
         raise Refusal(f"{finding} is already {action}")
     kept = kept_verdicts(prefix)
     if finding not in kept:
@@ -671,6 +661,21 @@ def match_known(args):
     return 0
 
 
+def analysis_duplicate(args):
+    """Set aside a verified duplicate before dispatching analysts."""
+    verdict = require_pending(args.prefix, args.id)
+    live = listed_findings(
+        recorded_verdicts(args.prefix), analysis_records(args.prefix)
+    )
+    survivor = {r["id"]: r for r in live}.get(args.survivor)
+    if survivor is None or finding_order(survivor) >= finding_order(verdict):
+        raise Refusal(f"{args.survivor} is not a higher-ranked live keep")
+    record = {"kind": "duplicate", "id": args.id, "of": args.survivor}
+    append_records(analyses_path(args.prefix), [record])
+    print(f"{args.id}: duplicate of {args.survivor}")
+    return 0
+
+
 def analysis_skip(args):
     """Mark a finding's analysis as skipped (retry exhaustion or a cap stop)."""
     require_pending(args.prefix, args.id)
@@ -731,13 +736,6 @@ def overlay(record, correction):
     return corrected
 
 
-def finding_order(record):
-    """Sort off-path findings last, then by round and number."""
-    round_index, number = record["id"][1:].split("-")
-    off_path = record["final_provenance"] == "pre-existing-off-path"
-    return (off_path, int(round_index), int(number))
-
-
 def listing(items):
     """Join IDs or entries for the Summary, or say none."""
     return ", ".join(items) or "none"
@@ -778,6 +776,11 @@ def summary_counts(prefix, records, listed, matched):
         f"drafted {drafted}",
         f"kept {sum(v['outcome'] == 'keep' for v in verdicts)}",
         f"dropped {sum(v['outcome'] == 'drop' for v in verdicts)}",
+    ]
+    duplicates = [f"{r['id']} → {r['of']}" for r in records if r["kind"] == "duplicate"]
+    if duplicates:
+        parts.append("duplicates: " + ", ".join(duplicates))
+    parts += [
         f"rejected on analysis: {listing(ids_of(records, 'rejected'))}",
         f"analyzed {len(ids_of(records, 'analysis', 'rejected'))}",
         f"analyses skipped: {listing(ids_of(records, 'skipped'))}",
@@ -795,7 +798,7 @@ def summary_counts(prefix, records, listed, matched):
 
 def listed_findings(verdicts, records):
     """Return the findings for the severity tiers, corrections applied."""
-    excluded = set(ids_of(records, "rejected", "known"))
+    excluded = set(ids_of(records, "rejected", "known", "duplicate"))
     corrections = corrections_of(records)
     return [
         overlay(record, corrections.get(record["id"], {}))
@@ -817,21 +820,6 @@ def report_header(args):
         PROVENANCE_NOTE,
     ]
     return pieces + ([MERGE_NOTES[args.merge]] if args.merge else [])
-
-
-def severity_tiers(listed, records):
-    """Return the three severity sections, findings ordered within each."""
-    bodies = {r["id"]: r["body"] for r in records if r["kind"] == "analysis"}
-    pieces = []
-    for severity, title in TIERS:
-        tier = sorted(
-            (r for r in listed if r["final_severity"] == severity), key=finding_order
-        )
-        pieces.append(f"## {title}\n")
-        pieces.extend(
-            [render_finding(r, bodies.get(r["id"])) for r in tier] or ["None.\n"]
-        )
-    return pieces
 
 
 def optional_text(path):
@@ -921,6 +909,7 @@ COMMANDS = (
     ),
     (verify_record, [PREFIX, FINDING, REPLY]),
     (match_known, [PREFIX, FINDING]),
+    (analysis_duplicate, [PREFIX, FINDING, arg("survivor")]),
     (
         analysis_record,
         [PREFIX, FINDING, REPLY, arg("--provisional", action="store_true")],

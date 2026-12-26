@@ -455,6 +455,36 @@ class AssembleTest(AssembleCase):
                 self.assertIn(expected, self.assemble(status="incomplete"))
 
 
+class DuplicateTest(AssembleCase):
+    """Verified duplicates stay in the counts and out of the severity tiers."""
+
+    def record(self, command, *args):
+        """Record a verdict or disposition for the report."""
+        result = self.run_script(command, self.prefix, *args)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_verified_duplicate_is_counted_but_listed_once(self):
+        """A re-draft loses its distinct claim, leaving an already analyzed one."""
+        self.put_records("draft-1.jsonl", [FINDING])
+        self.put_records("verdicts-1.jsonl", [VERDICT])
+        self.put_records("analyses.jsonl", [ANALYSIS_RECORD])
+        bundled = with_id(FINDING, "R10-001")
+        bundled["observation"] += " The loop also visits index -1."
+        self.put_records("draft-10.jsonl", [bundled])
+        reply = self.reply("verify.json", {"verdict": with_id(VERDICT, "R10-001")})
+        self.record("verify-record", "R10-001", reply)
+        self.record("analysis-duplicate", "R10-001", "R1-001")
+        report = self.assemble()
+        self.assertIn(RENDERED, report)
+        self.assertNotIn("### R10-001", report)
+        self.assertIn(
+            "Counts: drafted 2; kept 2; dropped 0; duplicates: R10-001 → R1-001; "
+            "rejected on analysis: none; analyzed 1; analyses skipped: none; "
+            "provisional analyses: none; listed per provenance: introduced 1 / ",
+            report,
+        )
+
+
 class KnownMatchesTest(AssembleCase):
     """`assemble` reports the known findings a review given a snapshot matched."""
 

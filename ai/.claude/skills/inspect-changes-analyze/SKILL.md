@@ -33,6 +33,9 @@ Your invocation prompt supplies, for the single finding you must analyze:
 
 - The finding **ID** and the path of a JSON file holding only its **verdict** —
   the refined content from verification, not the original draft.
+- The verdict files of any **verified duplicates**, keeps whose settled claim is
+  this one. Weigh their evidence and values before rejecting or correcting, and
+  state in the body how you settled any disagreement.
 - The **scope** as a Git command to run. Run it to see the reviewed change.
 - The **pre-image baseline** to classify any proposed finding against, if
   supplied — distinct from the placement `REV` below. The finding
@@ -66,8 +69,8 @@ Your invocation prompt supplies, for the single finding you must analyze:
 - Existing **prior draft paths**. Follow the
   [shared prior-draft guidance](../inspect-changes/references/prior-drafts.md)
   when filtering issues discovered during analysis.
-- Any **experiment results** for this finding (the matching `EXP` blocks), if
-  present.
+- Any **experiment results** for this finding or a verified duplicate of it (the
+  matching `EXP` blocks), if present.
 - The **reply path** your analysis reply goes to.
 - **Only when this is an alongside-analysis re-spawn:** the invocation mode
   `alongside` and the path of the earlier reply holding the complete latest
