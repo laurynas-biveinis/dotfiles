@@ -37,7 +37,9 @@ export ASDF_PYTHON_VERSION="${ASDF_PYTHON_VERSION:-system}"
 # the local stage uses pylint's built-in defaults. Ruff shares CI's
 # config, but that config pins neither the rule selection nor target-version,
 # so a local Ruff whose version differs from the CI image's applies its own
-# default rule set and target Python version.
+# default rule set and target Python version. ShellCheck honors the caller's
+# SHELLCHECK_OPTS both with --norc and when invoked by actionlint. CI sets
+# its own value.
 
 # Everything shellcheck -x covers: every non-Zsh shell file
 # super-linter shellchecks — the root scripts, the module files, and the
