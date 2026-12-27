@@ -10,7 +10,6 @@
       "Bash(mkdir:*)",
       "WebFetch(domain:docs.anthropic.com)",
       "Bash(gh repo view:*)",
-      "Bash(gh auth refresh:*)",
       "Bash(./check.sh)",
       "WebSearch",
       "Bash(cat:*)",
