@@ -17,7 +17,7 @@
 
 (defun dotfiles--rust-set-fill-column ()
   "Set the correct `fill-column' for `rust-mode'."
-  (dotfiles--set-fill-column 100))
+  (setq-local fill-column 100))
 
 (add-hook 'rust-mode-hook #'dotfiles--rust-set-fill-column)
 

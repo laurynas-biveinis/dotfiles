@@ -44,8 +44,6 @@
 ;; `org-roam-mode'
 (global-set-key (kbd "C-c n f") #'org-roam-node-find)
 
-(require 'my-column-limit)
-
 ;; Needs to be set before `org' is loaded
 (defvar org-enforce-todo-checkbox-dependencies)
 (setq org-enforce-todo-checkbox-dependencies t)
@@ -101,7 +99,7 @@ Sets up keybindings and adjusts the fill column."
     (local-set-key (kbd "C-c n i") #'org-roam-node-insert)
     (local-set-key (kbd "C-c n l") #'org-roam-buffer-toggle))
   ;; Fill column
-  (dotfiles--set-fill-column 85)
+  (setq-local fill-column 85)
   ;; Dynamic tags column with window resize handling
   (dotfiles--update-org-tags-column)
   (add-hook 'window-size-change-functions
