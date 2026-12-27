@@ -12,13 +12,19 @@ export ASDF_PYTHON_VERSION="${ASDF_PYTHON_VERSION:-system}"
 
 # The rule these lists follow: derive the file set where the path decides
 # membership, name it where a shebang decides it. A shebang grep could derive
-# those too, so naming is a choice and not a necessity. Derived: the Markdown,
-# workflow, biome, jscpd and Emacs Lisp stages, and the .py half of
-# PYTHON_FILES. MODE_PATHSPECS is both, extension globs plus the named arrays.
-# Location bounds most of the derived sets as much as extension does — Markdown
-# to the root and ai/, the byte-compile and test set to emacs/.emacs.d/my, the
-# workflow stages to .github/workflows/*.yml — so a file of the right kind
-# elsewhere still needs an edit.
+# those too, so naming is a choice and not a necessity.
+#
+# The Markdown, workflow, biome, jscpd, Emacs Lisp and Python unit-test stages
+# derive their file sets. The .py half of PYTHON_FILES is derived too.
+# MODE_PATHSPECS and ZSH_FILES combine named and derived entries.
+#
+# Location bounds most derived sets as much as extension does. Markdown
+# checks cover the root and ai/, Emacs Lisp compilation and tests cover the
+# *-test.el files in emacs/.emacs.d/my and their subjects, and workflow checks
+# cover .github/workflows/*.yml. Python unit tests cover test*.py in
+# dotfiles/tests and dotfiles/tests/qif. A file of the right kind elsewhere
+# still needs an edit.
+#
 # JSON_FILES predates the rule and does not follow it: it is a frozen
 # literal, and it already omits .github/linters/.jscpd.json. Each way costs
 # something: a named list does not grow, so a new script that is not added
