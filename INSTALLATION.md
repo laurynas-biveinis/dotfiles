@@ -55,6 +55,8 @@ and put `authinfo.gpg` in $HOME. `chmod 600` it.
 
 In Emacs, do `(all-the-icons-install-fonts)`.
 
+If "gh" is enabled, then `gh auth login --git-protocol ssh`
+
 If "nightly" is enabled, then `launchctl load ~/Library/LaunchAgents/nightly.plist`
 
 Change shell:
