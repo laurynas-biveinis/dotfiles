@@ -10,19 +10,16 @@ if [[ -z ${ASDF_PYTHON_VERSION:-} && -f $HOME/.tool-versions ]]; then
 fi
 export ASDF_PYTHON_VERSION="${ASDF_PYTHON_VERSION:-system}"
 
-# The rule these lists follow: derive the file set where an extension and a
-# location decide membership, name it where a shebang decides it. A shebang
-# grep would derive those too, so naming is a choice and not a necessity: a
-# derived ZSH_FILES could not reuse SUPER_LINTER_EXCLUDES, since .zshrc is
-# excluded there and required here, so it would cost a second partial
-# mirror of FILTER_REGEX_EXCLUDE; SHELL_FILES is a multi-term set difference
-# rather than one grep. Derived: the Markdown, workflow, biome, jscpd and
-# Emacs Lisp stages, and the .py half of PYTHON_FILES. MODE_PATHSPECS is both,
-# extension globs plus the named arrays. Location bounds most of the derived
-# sets as much as extension does — Markdown to the root and ai/, the
-# byte-compile and test set to emacs/.emacs.d/my, the workflow stages to
-# .github/workflows/*.yml — so a file of the right kind elsewhere still needs
-# an edit. JSON_FILES predates the rule and does not follow it: it is a frozen
+# The rule these lists follow: derive the file set where the path decides
+# membership, name it where a shebang decides it. A shebang grep could derive
+# those too, so naming is a choice and not a necessity. Derived: the Markdown,
+# workflow, biome, jscpd and Emacs Lisp stages, and the .py half of
+# PYTHON_FILES. MODE_PATHSPECS is both, extension globs plus the named arrays.
+# Location bounds most of the derived sets as much as extension does — Markdown
+# to the root and ai/, the byte-compile and test set to emacs/.emacs.d/my, the
+# workflow stages to .github/workflows/*.yml — so a file of the right kind
+# elsewhere still needs an edit.
+# JSON_FILES predates the rule and does not follow it: it is a frozen
 # literal, and it already omits .github/linters/.jscpd.json. Each way costs
 # something: a named list does not grow, so a new script that is not added
 # here is unchecked locally and CI is the backstop, except for zsh -n, which
