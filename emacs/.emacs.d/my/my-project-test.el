@@ -188,7 +188,8 @@
            (external (expand-file-name "external/" parent))
            (build (expand-file-name "build/" parent))
            (nested (expand-file-name "link/" alias))
-           (projectile-known-projects (list root alias))
+           (projectile-known-projects
+            (mapcar #'abbreviate-file-name (list root alias)))
            (projectile-projects-cache (make-hash-table :test 'equal))
            (args (concat "--force --require-root "
                          (shell-quote-argument root)))
