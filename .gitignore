@@ -1,4 +1,5 @@
 dotfiles/extra_modules
+/gh/.config/gh/hosts.yml
 
 # Optional Elisp packages
 emacs/.emacs.d/elpa/bison-mode-*

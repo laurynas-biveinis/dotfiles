@@ -36,7 +36,7 @@ Create potentially-empty directories so that `stow` does not symlink them:
 
 ```sh
 cd
-mkdir -p .config/git .gnupg usr usr/bin usr/src vilniusdb
+mkdir -p .config/gh .config/git .gnupg usr usr/bin usr/src vilniusdb
 chmod 700 .gnupg
 ```
 
