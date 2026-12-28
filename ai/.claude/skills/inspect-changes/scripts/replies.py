@@ -612,7 +612,7 @@ def checked_analysis(finding, reply, body):
 def analysis_record(args):
     """Validate an analyst reply and record its analysis, rejection, or nothing."""
     require_pending(args.prefix, args.id)
-    reply = read_reply(args.reply)
+    reply = read_review_reply(args.reply, "analyst")
     if args.provisional:
         reply = provisional_view(reply)
     analyses = analyses_path(args.prefix)

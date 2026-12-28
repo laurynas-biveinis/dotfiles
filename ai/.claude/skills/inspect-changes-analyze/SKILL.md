@@ -20,12 +20,11 @@ allowed-tools: >-
 
 # Code Review — Analysis Step
 
-Analyze exactly one kept finding and return its analysis as your reply.
+Analyze exactly one kept finding.
 
-The analysis, with any rejection, correction, proposed new findings, or
-experiment requests, is your reply: Write it once to the reply path your prompt
-supplies and end with `Wrote <reply path>`. You must not write any other file
-or modify any file inside the project tree.
+Write your reply once to the path your prompt supplies and end with
+`Wrote <reply path>`. You must not write any other file or modify any file
+inside the project tree.
 
 ## Input
 
@@ -84,7 +83,11 @@ Your invocation prompt supplies, for the single finding you must analyze:
 You **cannot execute code or write files** beyond your reply file — your tools
 are read and Git only.
 
-1. Analyze and research this finding. Restate the critique in your own words,
+1. Run the scope command, read the verdict and inspect its cited site in the
+   scope's post-image. If the command fails or permitted reads cannot reach
+   the verdict or the site, stop with the failure reply under **Output**.
+   A confirmed deletion is evidence.
+   Analyze the finding. Restate the critique in your own words,
    examine what the code actually does, identify whether the finding addresses
    the root cause or a symptom, present alternative resolutions when more than
    one is reasonable, recommend one, and note anything the analysis does not
@@ -216,7 +219,9 @@ are read and Git only.
    recommend a new commit. (d) If the fix is best left uncommitted, recommend
    WIP. Emit this
    as a `**Suggested placement:**` bold-paragraph label in your analysis body —
-   never as an ATX heading.
+   never as an ATX heading. If a placement query is denied, keep the analysis.
+   Name the denied query in that paragraph and say what remains unresolved.
+   Do not guess.
 
    Provenance and placement can identify different owning commits. Determine
    provenance from whether the defect already exists in the scope's pre-image,
@@ -245,7 +250,11 @@ are read and Git only.
 
 ## Output
 
-Your reply is one JSON object, with nothing around it:
+Your reply is one JSON object, with nothing around it. For a scope or access
+failure in step 1, return only `{"review_failed": "<reason>"}`. This takes
+precedence over the instructions for an `alongside` re-spawn below.
+
+Otherwise use this form for a completed analysis.
 
 ```json
 {

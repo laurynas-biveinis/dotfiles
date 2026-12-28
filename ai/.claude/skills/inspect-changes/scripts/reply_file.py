@@ -88,7 +88,7 @@ def text_field(record, key):
 
 
 def read_review_reply(path, reviewer):
-    """Read a draft or verifier reply, rejecting a reported failure."""
+    """Read a review reply, rejecting a reported failure."""
     reply = read_reply(path)
     if reply.get("review_failed"):
         reason = first_line((text_field(reply, "review_failed") or "").strip())

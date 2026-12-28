@@ -1175,7 +1175,7 @@ bare `git diff` above, and a `REV` not reachable from `HEAD`
 sits outside this checkout and the stack can say nothing about it. Omit it
 there and run the rest of Phase 3 unchanged.
 
-Each analysis reply is a JSON object with up to five parts: the `analysis` (its
+A valid reply can carry up to five parts, namely the `analysis` (its
 `id` and Markdown `body`), a `rejection`, a `correction`, `proposed_findings`,
 and `experiment_requests`. Only the body is inlined into the final review, under
 an `#### Analysis: <ID>` heading; each other part is handled below.
@@ -1280,7 +1280,13 @@ Phase 1 for a re-draft pass.
 
 #### Analysis subagent reply validation
 
-An analyst reply contains an `analysis`, or `experiment_requests` (a deferral),
+A non-empty `review_failed` means the analyst could not inspect the change.
+It makes the entire reply unusable and takes precedence over any analysis,
+rejection, correction, proposals or experiment requests. Apply the
+usual three-attempt budget and `analysis-skip` on exhaustion. An alongside
+re-spawn falls back immediately to the latest provisional analysis as below.
+
+Otherwise expect an `analysis`, `experiment_requests` (a deferral),
 or both (an analysis with requests attached alongside). The rules below judge
 the analysis part; a reply with parseable requests and **no** analysis (a
 deferral) is not unusable on that account. `analysis-record` applies these
@@ -1325,7 +1331,7 @@ routine, appending results to the experiments file, then handle by shape:
   for this finding" bullet carries the new `EXP` blocks, so nothing is
   separately appended. Append no analysis body for this ID until the re-spawn
   produces one, so the ID stays unanalyzed and is re-dispatched. Any
-  `proposed_findings` on a re-spawn reply are collected and fed to the
+  `proposed_findings` on a valid re-spawn reply are collected and fed to the
   proposed-new-findings step alongside the initial batch's.
 - **Requests alongside an analysis (grounding a remedy):** the analyst has
   a usable analysis but flagged a suggested action whose feasibility it has not
@@ -1355,7 +1361,7 @@ routine, appending results to the experiments file, then handle by shape:
   dispatch and pure deferrals): the loop terminates immediately and appends the
   latest provisional body. Exactly one analysis body is appended per finding
   either way — or, on rejection, a `rejected` record instead — preserving
-  analyze-once. Any `proposed_findings` on **any** re-spawn reply
+  analyze-once. Any `proposed_findings` on **valid** re-spawn replies
   (finalized, intermediate alongside, or rejecting) are collected and fed to the
   proposed-new-findings step alongside the initial batch's. The analyst is the
   last tier, so its experiment results feed its own next pass rather than

@@ -428,6 +428,23 @@ class AnalysisRecordCase(RepliesTestCase):
 class AnalysisRecordTest(AnalysisRecordCase):
     """`analysis-record` validates an analyst reply and records its outcome."""
 
+    def test_review_failed_invalidates_the_whole_reply(self):
+        """A failed review leaves the kept finding available for retry."""
+        for reply in (
+            {},
+            {"experiment_requests": [REQUEST_ONLY]},
+            {"analysis": {**ANALYSIS, "body": ""}, "rejection": "Wrong."},
+            {"analysis": ANALYSIS},
+        ):
+            with self.subTest(reply=reply):
+                result = self.record({"review_failed": "git diff denied", **reply})
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertEqual(
+                    result.stdout,
+                    "invalid: analyst reports a failed review: git diff denied\n",
+                )
+                self.assertFalse(self.path("analyses.jsonl").exists())
+
     def test_analysis_body_is_appended(self):
         """A plain analysis is recorded with its body."""
         result = self.record({"analysis": ANALYSIS})
