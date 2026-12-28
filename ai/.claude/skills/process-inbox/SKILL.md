@@ -10,7 +10,6 @@ allowed-tools: >-
   Skill(gtd)
   AskUserQuestion
   Bash(gcalcli list:*)
-  Write
   mcp__org-mcp__org-get-allowed-files
   mcp__org-mcp__org-read-outline
   mcp__org-mcp__org-read-headline
@@ -78,9 +77,7 @@ recorded as given, per `gtd`).
 
 Because this flow executes `gtd`'s procedures itself, `allowed-tools` lists
 every `org-mcp` operation this flow calls (e.g. `org-add-todo`), not only those
-this flow names directly — `gtd` carries no `allowed-tools` of its own. `Write`
-is also listed for saving reference content to the local filesystem (step 2,
-Not actionable → Reference path).
+this flow names directly — `gtd` carries no `allowed-tools` of its own.
 
 ## 1. What is it?
 
