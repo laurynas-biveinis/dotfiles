@@ -1,9 +1,9 @@
 # Shared output sections
 
-Use these schemas when the invoking review stage calls for either optional
-list in its JSON reply. The invoking skill defines when each list is allowed
-and what its entries may address. Text fields may hold Markdown; JSON string
-escaping is the only escaping they need.
+Verifiers and analysts use these schemas for either optional list in their JSON
+reply. Other readers need only **Experiment isolation**. The invoking skill
+defines when each list is allowed and what its entries may address. Text fields
+may hold Markdown; JSON string escaping is the only escaping they need.
 
 ## Proposed new findings
 
@@ -39,13 +39,9 @@ guidance's **Tie-breaks** notes, and for provenance a cheap read suffices.
 
 Do not run experiments. Add an `experiment_requests` list whose every entry has
 a non-empty `procedure` and states the goal, a freeform procedure whose commands
-may branch on output, and the result patterns that answer the stated goal. The
-entry need not name the finding because the top-level attributes it to the
-finding handled by this invocation.
-
-Keep every procedure isolated and bounded: write only inside a scratch directory
-created with `mktemp -d` or under `/tmp`; reading project files is allowed; never
-run `./check.sh`, tests, or builds; use the network only to read online docs.
+may branch on output, and the result patterns that answer the stated goal. A
+verifier's or analyst's entry need not name the finding because the top-level
+attributes it to the finding handled by that invocation.
 
 ```json
 {
@@ -59,3 +55,9 @@ run `./check.sh`, tests, or builds; use the network only to read online docs.
   ]
 }
 ```
+
+## Experiment isolation
+
+Keep every procedure isolated and bounded: write only inside a scratch directory
+created with `mktemp -d` or under `/tmp`; reading project files is allowed; never
+run `./check.sh`, tests, or builds; use the network only to read online docs.

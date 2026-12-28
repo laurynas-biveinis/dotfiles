@@ -32,9 +32,8 @@ project. You must not modify any file inside the project tree.
 
 The draft/verify/analyze subagents never execute code; when one needs runtime
 evidence it emits an **experiment request**. The top-level (you) is the sole
-executor. Run selected requests in a scratch location (`/tmp`, `mktemp -d`),
-bounded by the isolation rules in **Experiment requests** below — which are the
-mandatory safety control.
+executor. Apply the isolation rules in **Experiment requests** below before
+running any experiment command.
 
 ## Result contract
 
@@ -460,12 +459,9 @@ may also attach requests to a finished verdict, and an analyst to a finished
 analysis — grounding a suggested action whose feasibility it has not verified;
 see Phases 2 and 3.
 
-**Isolation rules** — the requester must comply, and the top-level enforces them
-as a safety net on **every** concrete command before running it:
-
-- No writes outside a scratch dir (`mktemp -d`/`/tmp`) — reading project files
-  is fine; never `./check.sh`/tests/builds. Network only to read online docs.
-- Bounded and interpretable against Confirms/Refutes.
+**Isolation rules:** the
+[shared experiment isolation rules](references/shared-output-sections.md#experiment-isolation)
+apply to both the requester and the top-level executor.
 
 **Run routine** (for requests selected by the current phase):
 

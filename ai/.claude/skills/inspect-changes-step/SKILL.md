@@ -201,6 +201,4 @@ experiment that would settle it. Each request is an object:
 - `supports` names the finding the experiment bears on. It is required, since
   one reply may carry requests for several findings, and the top-level keys
   each result by it.
-- Keep the procedure isolated and bounded: no writes outside a scratch dir
-  (`mktemp -d`/`/tmp`) — reading project files is fine; never
-  `./check.sh`/tests/builds; network only to read online docs.
+- Follow the [shared experiment isolation rules](../inspect-changes/references/shared-output-sections.md#experiment-isolation).
