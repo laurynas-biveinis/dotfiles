@@ -9,7 +9,6 @@ argument-hint: the inbox item to clarify and process
 allowed-tools: >-
   Skill(gtd)
   AskUserQuestion
-  Bash(gcalcli add:*)
   Bash(gcalcli list:*)
   Write
   mcp__org-mcp__org-get-allowed-files
