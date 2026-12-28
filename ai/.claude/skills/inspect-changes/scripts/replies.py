@@ -963,7 +963,15 @@ def check_arguments(args):
 
 
 def main(lock_prefix=REVIEW_FILES):
-    """Dispatch a subcommand."""
+    """Dispatch a subcommand and return its exit status.
+
+    Even read-only commands open the lock at lock_prefix. To confine an
+    experiment, run `mktemp -d /tmp/inspect-changes-XXXXXX`, copy the reviewed
+    version's `scripts` there and import `replies` from it under `python3 -B`.
+    Call `sys.exit(replies.main(lock_prefix="<dir>/inspect-changes-"))` with the
+    command in `sys.argv[1:]` and every review prefix inside `<dir>`, e.g.
+    `<dir>/inspect-changes-x`.
+    """
     args = build_parser().parse_args()
     try:
         check_arguments(args)

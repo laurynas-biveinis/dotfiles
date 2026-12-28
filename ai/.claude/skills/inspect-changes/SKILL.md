@@ -467,10 +467,10 @@ apply to both the requester and the top-level executor.
 
 1. For each request, execute its Procedure adaptively — run a step, observe the
    output, follow the request's branch logic to choose the next step. Before
-   running each concrete command, enforce the isolation rules: if a command
-   violates them, record `unsafe` and skip it. Otherwise run it; if a command is
-   refused or fails, that branch ends (`denied`). Capture the full step/output
-   trace.
+   running each concrete command, check the isolation rules. If a command
+   violates them or you cannot verify its write targets, record `unsafe` and
+   skip it. Otherwise run it. A refusal or failure ends that branch (`denied`).
+   Capture the full step/output trace.
 1. Append each outcome to `/tmp/inspect-changes-<topic>-experiments.md` (the
    top-level is its sole writer) as an
    `### EXP-<n> — supports <finding-ID> — <ok | denied | unsafe>` block with the

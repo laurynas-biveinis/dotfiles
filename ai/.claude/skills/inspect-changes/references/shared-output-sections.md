@@ -58,6 +58,17 @@ attributes it to the finding handled by that invocation.
 
 ## Experiment isolation
 
-Keep every procedure isolated and bounded: write only inside a scratch directory
-created with `mktemp -d` or under `/tmp`; reading project files is allowed; never
-run `./check.sh`, tests, or builds; use the network only to read online docs.
+Keep each procedure bounded. Reading project files is allowed. Never run
+`./check.sh`, tests or builds. Use the network only to read online docs.
+
+For any writes, have the experiment first create its own directory with
+`mktemp -d`, as a separate step. Apart from that creation, write only inside
+the directory it prints. Deletions, renames, link creation and implicit output
+such as caches count as writes. Other paths under `/tmp` can hold live review
+records, basis captures and locks. Resolve `..` and follow symlinks in every
+write path, including links the experiment creates. Never hard-link an outside
+file into the directory.
+
+The `replies.py` CLI opens a shared lock outside that directory even for
+read-only commands. Run it as the `main()` docstring in
+[`replies.py`](../scripts/replies.py) describes.
