@@ -26,17 +26,22 @@ def open_nonblocking(path, flags):
     return os.open(path, flags | os.O_NONBLOCK)
 
 
+def read_regular_text(path, size=-1):
+    """Read up to size characters from a regular file without waiting on a FIFO."""
+    with open(path, encoding="utf-8", opener=open_nonblocking) as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            raise OSError("not a regular file")
+        return stream.read(size)
+
+
 def review_text(path, size=-1):
     """Read up to size characters of review text, or return None for a missing file."""
     try:
-        with open(path, encoding="utf-8", opener=open_nonblocking) as stream:
-            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
-                raise Refusal(f"{path} is unreadable: not a regular file")
-            return stream.read(size)
+        return read_regular_text(path, size)
     except FileNotFoundError:
         return None
     except OSError as error:
-        raise Refusal(f"{path} is unreadable: {error.strerror}") from None
+        raise Refusal(f"{path} is unreadable: {error.strerror or error}") from None
 
 
 @contextmanager

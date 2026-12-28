@@ -1,6 +1,7 @@
 """Tests for the inspect-changes script's draft commands, run as a subprocess."""
 
 import json
+import os
 import unittest
 
 from inspect_changes_replies_test_utils import (
@@ -104,6 +105,16 @@ class DraftCheckTest(DraftCase):
                 result = self.run_script("draft-check", "1", str(path))
                 self.assertEqual(result.returncode, 1)
                 self.assertEqual(result.stdout, status)
+
+    def test_fifo_reply_is_invalid_without_blocking(self):
+        """A FIFO at a reply path is rejected at once, not waited on."""
+        fifo = self.dir / "pipe.json"
+        os.mkfifo(fifo)
+        result = self.run_script("draft-check", "1", fifo, timeout=10)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(
+            result.stdout, "invalid: reply file unreadable: not a regular file\n"
+        )
 
     def test_raw_newlines_and_stray_backslashes_are_read_as_written(self):
         """A model's unescaped newline or regex backslash does not void a reply."""

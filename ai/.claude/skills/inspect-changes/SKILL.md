@@ -523,9 +523,9 @@ present among the existing
 so no retry, re-spawn, or resumed dispatch reuses a path, even one whose reply
 was never written. Record each reply path with its dispatch checkpoint. The
 sub-step writes its whole reply there once, as one JSON object, and nothing
-modifies it afterwards. Only the file is the reply: a missing or empty reply
-file, or one that is not a JSON object, is an unusable reply, whatever the final
-message carries. A reply's text field holds a JSON string, or a list of strings
+modifies it afterwards. Only the file is the reply, whatever the final message
+carries: unless it is a readable regular file holding a JSON object, the reply
+is unusable. A reply's text field holds a JSON string, or a list of strings
 read as one line each; any other value counts as absent.
 
 **The reply script.** Handle replies with
@@ -952,8 +952,8 @@ the truncation in the final summary.
 
 A verifier reply is unusable in either of the following cases.
 
-1. Agent invocation returned an error or timeout, or the reply file is missing,
-   empty, or not a JSON object.
+1. Agent invocation returned an error or timeout, or the reply file is unusable
+   per **Reply files**.
 1. A non-empty `review_failed` reports that the verifier could not inspect the
    change. This takes precedence over any verdict or experiment requests.
 
@@ -1299,8 +1299,8 @@ rules. A `rejection` counts only as non-blank text, or as an object whose
 `reason` or `rationale` is non-blank text; any other value is absent. A reply
 is _unusable_ if any of the following holds:
 
-1. Agent invocation returned an error or timeout, or the reply file is missing,
-   empty, or not a JSON object.
+1. Agent invocation returned an error or timeout, or the reply file is unusable
+   per **Reply files**.
 1. Reply lacks an `analysis` whose `id` is the finding's assigned ID —
    **unless** it is a deferral (parseable `experiment_requests` and no
    analysis). An analysis whose `body` is missing, blank, or not text counts as

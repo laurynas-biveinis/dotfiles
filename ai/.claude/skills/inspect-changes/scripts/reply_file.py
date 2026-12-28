@@ -2,9 +2,9 @@
 
 import json
 import re
-from pathlib import Path
 
 from rendering import FENCE, first_line, joined
+from review_files import read_regular_text
 
 # A valid escape is consumed whole, so only a backslash starting none is doubled.
 STRAY_ESCAPE = re.compile(r'\\(["\\/bfnrt]|u[0-9a-fA-F]{4})?')
@@ -68,7 +68,7 @@ def spelled_out(value):
 def read_reply(path):
     """Return a reply file's JSON object."""
     try:
-        text = Path(path).read_text(encoding="utf-8")
+        text = read_regular_text(path)
     except FileNotFoundError:
         text = ""
     except (OSError, UnicodeDecodeError) as error:
