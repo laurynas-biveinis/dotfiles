@@ -52,9 +52,10 @@ Reason: <brief summary or the existing stop/abort diagnostic verbatim>
 new findings and no completion limitation remains. It can still carry kept
 findings: convergence describes the inspection, not whether the code is fixed.
 `not-run` covers Scope's pre-dispatch stops and a failed `claim`; `aborted`
-covers initial-draft or verification retry exhaustion and an `unreadable` or
-`unwritable` refusal after `claim`. A report is `incomplete` while any of
-these limitations stands, even if a later draft pass yields no new findings:
+covers initial-draft or verification retry exhaustion and, after `claim`, refusals
+for unreadable or unwritable files or for write targets that resolve outside
+`/tmp/inspect-changes-*`. A report is `incomplete` while any of these
+limitations stands, even if a later draft pass yields no new findings:
 
 - A re-draft pass exhausts its retries.
 - An analysis is skipped after retry exhaustion or a pure-deferral cap stop.
@@ -545,7 +546,7 @@ record a verdict for a finding no draft holds, record an analysis or skip for a
 finding with no kept verdict, mark a duplicate without a higher-ranked
 live keep, match a known finding without an off-path keep
 or a matching snapshot entry, append to a draft whose round already has a
-verdict, write outside `/tmp/inspect-changes-*`, use a prefix whose parent
+verdict, use a prefix outside `/tmp/inspect-changes-*` or one whose parent
 directory is missing, is a file or cannot be reached, listed or written, name a
 malformed finding ID, select an entry twice, one already written or one the
 reply or batch does not hold, claim a prefix whose last component does not
@@ -563,15 +564,23 @@ the values the state file records, the summary per Phase 4) and re-run
 `assemble`. Review inputs must be readable regular files, and the script also
 refuses a failed write, including a symlink loop, an unusable link destination
 or a directory at the target. Failure to open or acquire the user's lock also
-produces an unwritable refusal. For `refused: <path> is unreadable: <reason>` or
-`refused: <path> is unwritable: <reason>`, preserve the file and any links to
-it, and stop with `Report: none` and the refusal line verbatim in `Reason`.
+produces an unwritable refusal. Stop on any of these refusals, even if the
+path names a finding:
+
+- `refused: <path> is unreadable: <reason>`
+- `refused: <path> is unwritable: <reason>`
+- `refused: <path> resolves to <target>, outside /tmp/inspect-changes-*`
+
+Preserve the file and any links to it. Do not retry the command, re-dispatch
+the finding or rewrite the path. Return `Report: none` with the refusal line
+verbatim in `Reason`.
 Use `Status: not-run` during `claim` and `Status: aborted` after it.
+
 If `match-known` refuses because its known-side file is missing, write that
 file per **Verified match** and run the command again.
-If a later command refuses its prefix, as outside
-`/tmp/inspect-changes-*` or for its parent directory, re-run it with the prefix
-printed by `claim`. For any other refused `claim`, derive a one-component
+If a later command reports `refused: <prefix> is outside /tmp/inspect-changes-*`
+or refuses the prefix's parent directory, re-run it with the prefix printed
+by `claim`. For any other refused `claim`, derive a one-component
 kebab-case slug and claim once more. If that claim is refused too, or any
 `claim` prints neither `claimed` nor `refused:`, stop before dispatch with
 `Status: not-run`, `Report: none`, and that output verbatim in `Reason`. For the

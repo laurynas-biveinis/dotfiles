@@ -9,6 +9,7 @@ from pathlib import Path
 NAME_PREFIX = "inspect-changes-"
 # Resolved, so a symlink or `..` cannot lead a write out of the review files.
 REVIEW_FILES = str(Path("/tmp").resolve() / NAME_PREFIX)
+OUTSIDE = f"outside /tmp/{NAME_PREFIX}*"
 
 
 def state_file(prefix):
@@ -77,13 +78,21 @@ def write_target(path):
         return Path(os.path.realpath(target))
 
 
+def in_review_files(resolved):
+    """Return whether a resolved path is in the review files' namespace."""
+    return str(resolved).startswith(REVIEW_FILES)
+
+
 def confined(path):
     """Return the resolved write target, refusing one outside the review files."""
     try:
         resolved = write_target(path)
     except OSError as error:
         raise Refusal(f"{path} is unwritable: {error.strerror}") from None
-    return contained(path, resolved)
+    if not in_review_files(resolved):
+        # A symlink target can contain line breaks, but a refusal is one line.
+        raise Refusal(f"{path} resolves to {str(resolved)!r}, {OUTSIDE}")
+    return resolved
 
 
 def confined_prefix(prefix):
@@ -101,11 +110,5 @@ def confined_prefix(prefix):
         directory, os.R_OK | os.W_OK | os.X_OK
     ):
         raise Refusal(f"{prefix}: {directory} is not a usable directory")
-    contained(prefix, directory.resolve() / path.name)
-
-
-def contained(path, resolved):
-    """Return a path's resolved form, refusing one outside the review files."""
-    if not str(resolved).startswith(REVIEW_FILES):
-        raise Refusal(f"{path} is outside /tmp/{NAME_PREFIX}*")
-    return resolved
+    if not in_review_files(directory.resolve() / path.name):
+        raise Refusal(f"{prefix} is {OUTSIDE}")

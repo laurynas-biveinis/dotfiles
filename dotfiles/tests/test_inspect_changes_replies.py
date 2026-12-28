@@ -155,10 +155,10 @@ class ConfinementTest(RepliesTestCase):
         self.assertFalse(self.path("verdicts-1.jsonl").exists())
 
     def test_link_leading_outside_is_refused_and_preserved(self):
-        """The refusal precedes parsing: the target need not hold review records."""
+        """The refusal precedes parsing and escapes line breaks in the target."""
         outside = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, outside)
-        target = outside / "batch.jsonl"
+        target = outside / "batch\npart.jsonl"
         target.write_text("not a record\n", encoding="utf-8")
         link = self.path("batch-2.jsonl")
         link.symlink_to(target)
@@ -166,7 +166,9 @@ class ConfinementTest(RepliesTestCase):
         result = self.run_script("proposals", self.prefix, "2", reply)
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertEqual(
-            result.stdout, f"refused: {link} is outside /tmp/inspect-changes-*\n"
+            result.stdout,
+            f"refused: {link} resolves to '{outside.resolve()}/batch\\npart.jsonl', "
+            "outside /tmp/inspect-changes-*\n",
         )
         self.assertEqual(link.readlink(), target)
         self.assertEqual(target.read_text(encoding="utf-8"), "not a record\n")
