@@ -11,16 +11,16 @@
 
 ;;; Generated autoloads from fancy-compilation.el
 
-(defvar fancy-compilation-mode nil "\
-Non-nil if Fancy-Compilation mode is enabled.
+(defvar fancy-compilation-mode nil
+"Non-nil if Fancy-Compilation mode is enabled.
 See the `fancy-compilation-mode' command
 for a description of this minor mode.
 Setting this variable directly does not take effect;
 either customize it (see the info node `Easy Customization')
 or call the function `fancy-compilation-mode'.")
 (custom-autoload 'fancy-compilation-mode "fancy-compilation" nil)
-(autoload 'fancy-compilation-mode "fancy-compilation" "\
-Enable enhanced compilation.
+(autoload 'fancy-compilation-mode "fancy-compilation"
+"Enable enhanced compilation.
 
 This is a global minor mode.  If called interactively, toggle the
 `Fancy-Compilation mode' mode.  If the prefix argument is positive,

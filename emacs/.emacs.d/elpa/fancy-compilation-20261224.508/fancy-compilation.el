@@ -6,8 +6,8 @@
 ;; Author: Campbell Barton <ideasman42@gmail.com>
 
 ;; URL: https://codeberg.org/ideasman42/emacs-fancy-compilation
-;; Package-Version: 20251214.1102
-;; Package-Revision: 502d36e0fb4c
+;; Package-Version: 20261224.508
+;; Package-Revision: 58a62ab3f1c2
 ;; Package-Requires: ((emacs "26.1"))
 
 ;;; Commentary:
@@ -194,7 +194,6 @@ FN is the original `compilation-start' function, ARGS are its arguments."
   (declare (important-return-value nil))
   ;; Lazily load when not compiling.
   (require 'ansi-color)
-  (setq fancy-compilation--window nil)
 
   (let ((compile-buf nil))
     (fancy-compilation--with-temp-hook 'compilation-start-hook
@@ -270,7 +269,8 @@ FN is the original `compilation-start' function, ARGS are its arguments."
               (unless (zerop (window-hscroll fancy-compilation--window))
                 (set-window-hscroll fancy-compilation--window 0)))
              (t ; Don't further check this window.
-              (setq fancy-compilation--window nil)))))))))
+              (setq fancy-compilation--window nil))))))))
+  nil)
 
 
 ;; ---------------------------------------------------------------------------

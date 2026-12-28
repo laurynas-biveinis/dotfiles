@@ -1,9 +1,9 @@
 ;; -*- no-byte-compile: t; lexical-binding: nil -*-
-(define-package "fancy-compilation" "20251214.1102"
+(define-package "fancy-compilation" "20261224.508"
   "Enhanced compilation output."
   '((emacs "26.1"))
   :url "https://codeberg.org/ideasman42/emacs-fancy-compilation"
-  :commit "502d36e0fb4c4daedc16ea5d732dcbc8285d6fb1"
-  :revdesc "502d36e0fb4c"
+  :commit "58a62ab3f1c2fc34569e7aedac427b88f9aadc30"
+  :revdesc "58a62ab3f1c2"
   :authors '(("Campbell Barton" . "ideasman42@gmail.com"))
   :maintainers '(("Campbell Barton" . "ideasman42@gmail.com")))

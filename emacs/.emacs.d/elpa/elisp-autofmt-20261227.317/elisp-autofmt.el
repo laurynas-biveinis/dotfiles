@@ -6,8 +6,8 @@
 ;; Author: Campbell Barton <ideasman42@gmail.com>
 
 ;; URL: https://codeberg.org/ideasman42/emacs-elisp-autofmt
-;; Package-Version: 20261222.231
-;; Package-Revision: 157f3d319499
+;; Package-Version: 20261227.317
+;; Package-Revision: b0c74cf79ea9
 ;; Package-Requires: ((emacs "29.1"))
 
 ;;; Commentary:
@@ -434,31 +434,29 @@ The following keyword arguments are supported:
           (while (< (point) eol)
             (skip-syntax-forward "^()")
             (let ((syntax (car (syntax-after (point))))
-                  (range-test nil)
-                  (range-test-length nil))
+                  (range-test nil))
               (cond
                ((eq syntax 4) ;; Opening bracket.
                 ;; Matches `C-M-n', (forward-list 1).
                 (let ((pos-other (scan-sexps (point) 1)))
                   (when pos-other
-                    (setq range-test (cons (point) pos-other))
-                    (setq range-test-length (- pos-other (point))))))
+                    (setq range-test (cons (point) pos-other)))))
                ((eq syntax 5) ;; Closing bracket.
                 ;; Matches `C-M-p', (forward-list -1).
                 ;; Point must be after ')'.
                 (let ((pos-other (scan-sexps (1+ (point)) -1)))
                   (when pos-other
-                    (setq range-test (cons pos-other (point)))
-                    (setq range-test-length (- (point) pos-other))))))
+                    (setq range-test (cons pos-other (point)))))))
 
               (when range-test
-                (when (< range-best-length range-test-length)
-                  (setq range-best range-test)
-                  (setq range-best-length range-test-length))
-                (when (< range-best-length-around-pos range-test-length)
-                  (when (and (<= (car range-test) pos) (<= pos (cdr range-test)))
-                    (setq range-best-around-pos range-test)
-                    (setq range-best-length-around-pos range-test-length)))))
+                (let ((range-test-length (- (cdr range-test) (car range-test))))
+                  (when (< range-best-length range-test-length)
+                    (setq range-best range-test)
+                    (setq range-best-length range-test-length))
+                  (when (< range-best-length-around-pos range-test-length)
+                    (when (and (<= (car range-test) pos) (<= pos (cdr range-test)))
+                      (setq range-best-around-pos range-test)
+                      (setq range-best-length-around-pos range-test-length))))))
             (forward-char 1))
 
           (setq fmt-region-range (or range-best-around-pos range-best))
@@ -575,7 +573,7 @@ Return a cons cell comprised of the:
                   (when stdin-buffer
                     ;; Widen, a narrowed buffer must still send its whole contents.
                     ;; The formatted result is written back over the whole buffer
-                    ;; (see the `save-restriction' calls in `elisp-autofmt--region-impl'),
+                    ;; (see the `save-restriction' calls in `elisp-autofmt--region-apply'),
                     ;; so sending only the accessible portion silently discards
                     ;; everything outside the restriction. The `call-process-region'
                     ;; branch passes a nil range which ignores narrowing already.
@@ -619,6 +617,25 @@ Return a cons cell comprised of the:
     (error
      (cons nil (format "unexpected error (%s)" (error-message-string err))))))
 
+(defun elisp-autofmt--call-status (exit-code exit-code-success)
+  "Return the status of a command from EXIT-CODE, see `elisp-autofmt--call-process'.
+EXIT-CODE-SUCCESS is the code the command uses for success.
+
+Return one of:
+- `success'.
+- `failure' when the command ran and failed.
+- `not-run' when it could not be run at all."
+  (declare (important-return-value t))
+  (cond
+   ((null exit-code)
+    'not-run)
+   ;; A child killed by a signal returns a description string instead of
+   ;; a number, see `call-process', so anything but the code is a failure.
+   ((eq exit-code exit-code-success)
+    'success)
+   (t
+    'failure)))
+
 (defun elisp-autofmt--call-checked (command-with-args)
   "Run COMMAND-WITH-ARGS, returning t on success.
 
@@ -640,32 +657,23 @@ command can write advisory output and still succeed."
         (pcase-let ((`(,exit-code . ,stderr-as-string)
                      (elisp-autofmt--call-process proc-id command-with-args nil stdout-buffer)))
 
-          (when stderr-as-string
-            (cond
-             ;; Advisory output beside a good result, or the error text from
-             ;; emacs when the program could not run at all (not multi-line).
-             ;; Neither is the command failing, so neither is labeled as
-             ;; error output - the docstring promises a command can write
-             ;; advisory output and still succeed.
-             ((or (null exit-code) (and (integerp exit-code) (zerop exit-code)))
-              (elisp-autofmt--message-once "elisp-autofmt: %s" stderr-as-string))
-             (t
-              (elisp-autofmt--message-once "elisp-autofmt: error output\n%s" stderr-as-string))))
-
-          ;; Calling the process is completed.
-          (cond
-           ((null exit-code)
-            nil)
-           ;; A child killed by a signal returns a description string instead of
-           ;; a number, see `call-process', so anything but zero is a failure.
-           ((null (and (integerp exit-code) (zerop exit-code)))
-            (elisp-autofmt--message-once "elisp-autofmt: Command %S failed with exit code %S!"
-                                         command-with-args
-                                         exit-code)
-            nil)
-           (t
-            ;; Do nothing.
-            t)))))))
+          (pcase (elisp-autofmt--call-status exit-code 0)
+            ('success
+             ;; Advisory output beside a good result.
+             (when stderr-as-string
+               (elisp-autofmt--message-once "elisp-autofmt: %s" stderr-as-string))
+             t)
+            ('failure
+             (when stderr-as-string
+               (elisp-autofmt--message-once "elisp-autofmt: error output\n%s" stderr-as-string))
+             (elisp-autofmt--message-once "elisp-autofmt: Command %S failed with exit code %S!"
+                                          command-with-args
+                                          exit-code)
+             nil)
+            ('not-run
+             ;; The error text from emacs (not multi-line).
+             (elisp-autofmt--message-once "elisp-autofmt: %s" stderr-as-string)
+             nil)))))))
 
 ;; ---------------------------------------------------------------------------
 ;; Internal Introspection / Cache Functions
@@ -765,11 +773,10 @@ from, so the definitions users format against would depend on it."
             ;; Only the tail is needed, these files reach several megabytes.
             (insert-file-contents filepath nil (max 0 (- size 8)) size)
             (and (string-match-p "}[[:space:]]*}[[:space:]]*\\'" (buffer-string)) t))
-        ;; A file that can be found but not read (written by another user,
-        ;; a stale NFS handle). Unlikely, but the callers run from
-        ;; `before-save-hook' where a signal aborts the save itself, and
-        ;; treating the cache as incomplete regenerates it, which is the
-        ;; only route that can put a readable file back.
+        ;; Unlikely, the file exists but can't be read
+        ;; (written by another user or a stale NFS handle for e.g.).
+        ;; Treat it as incomplete so it's regenerated, replacing it with a readable file.
+        ;; Signaling would skip formatting on every save, as the file is never replaced.
         (file-error
          nil))))))
 
@@ -1459,11 +1466,10 @@ nil when the built-in definitions are unavailable."
         (let ((packages
                (cond
                 ;; A bare string instead of a list of them is an easy mistake,
-                ;; where `pop' signals and the error escapes `before-save-hook',
-                ;; aborting the save. Not `listp', which accepts a dotted pair
-                ;; (a mis-quoted two-entry list for e.g.) whose tail `pop'
-                ;; still signals on, and reads a circular list as fine when
-                ;; the `while' below would never finish.
+                ;; `pop' would signal an error that doesn't name this setting.
+                ;; Using `listp' isn't enough, it accepts a dotted pair
+                ;; (a mis-quoted two-entry list for e.g.) which `pop' also signals on,
+                ;; and a circular list, where the `while' below would never finish.
                 ((proper-list-p elisp-autofmt-load-packages-local)
                  elisp-autofmt-load-packages-local)
                 (t
@@ -1542,21 +1548,15 @@ Argument BUF-SRC is the buffer containing the formatted text."
     ;; Contract region to non white-space bounds.
     ;; Note that we are not strict about the syntax, it's possible these
     ;; characters are inside comments or strings. The logic will still work.
-    (while (and beg (memq (char-after beg) skip-chars))
+    (while (memq (char-after beg) skip-chars)
       (incf beg)
-      (unless (<= beg end)
-        (setq beg nil)))
+      (when (< end beg)
+        (user-error "Region contains no S-expressions or vector literals!")))
 
-    (unless beg
-      (setq end nil))
-
-    (while (and end (memq (char-before end) skip-chars))
+    (while (memq (char-before end) skip-chars)
       (decf end)
-      (unless (<= beg end)
-        (setq end nil)))
-
-    (unless (and beg end)
-      (user-error "Region contains no S-expressions or vector literals!"))
+      (when (< end beg)
+        (user-error "Region contains no S-expressions or vector literals!")))
 
     (let* ((buf-dst (current-buffer))
 
@@ -1674,13 +1674,233 @@ Argument IS-INTERACTIVE is set when running interactively."
             (buf-fn (lambda () buf)))
         (replace-region-contents pos-min pos-max buf-fn max-secs))))))
 
+;; Formatting the region, building & running the command.
+
+(defun elisp-autofmt--region-line-range (fmt-region-range)
+  "Return the first & last line of FMT-REGION-RANGE, in the whole buffer."
+  (declare (important-return-value t))
+  ;; Widen, these lines index into the buffer as sent,
+  ;; which is never narrowed, see `elisp-autofmt--call-process'.
+  (save-restriction
+    (widen)
+    (let* ((line-beg (1+ (elisp-autofmt--simple-count-lines (point-min) (car fmt-region-range))))
+           (line-end
+            (+ line-beg
+               (elisp-autofmt--simple-count-lines (car fmt-region-range) (cdr fmt-region-range)))))
+      (cons line-beg line-end))))
+
+(defun elisp-autofmt--region-command (fmt-region-range use-diff-range cache-defs)
+  "Return the command to format the current buffer.
+Argument FMT-REGION-RANGE optionally defines a region to format.
+Argument USE-DIFF-RANGE writes the range that changed before the output.
+Argument CACHE-DEFS is a list of definition files."
+  (declare (important-return-value t))
+  (let ((line-range
+         (cond
+          (fmt-region-range
+           (elisp-autofmt--region-line-range fmt-region-range))
+          (t
+           (cons 0 0)))))
+    (append
+     ;; Python command.
+     (elisp-autofmt--python-commands-or-empty)
+     ;; Main command.
+     (list
+      elisp-autofmt--bin
+      ;; No messages.
+      "--quiet"
+      ;; Don't use the file, use the stdin instead.
+      "--stdin"
+      ;; Use the standard output.
+      "--stdout")
+     (cond
+      (use-diff-range
+       (list "--use-diff-range"))
+      (t
+       (list)))
+     (list
+      ;; Follow the 'fill-column' setting.
+      (format "--fmt-fill-column=%d" fill-column)
+      (format "--fmt-empty-lines=%d" elisp-autofmt-empty-line-max)
+      ;; Range is optional, 0:0 is default for the full range.
+      (format "--fmt-line-range=%d:%d" (car line-range) (cdr line-range))
+      (format "--fmt-style=%s" (symbol-name elisp-autofmt-style))
+      (format "--fmt-quoted=%d" (elisp-autofmt--bool-as-int elisp-autofmt-format-quoted))
+
+      (format "--parallel-jobs=%d"
+              (cond
+               ((<= (cond
+                     (fmt-region-range
+                      (- (cdr fmt-region-range) (car fmt-region-range)))
+                     (t
+                      (buffer-size)))
+                    elisp-autofmt-parallel-threshold)
+                -1)
+               (t
+                elisp-autofmt-parallel-jobs)))
+
+      ;; Not 0 or 1.
+      "--exit-code=2")
+
+     ;; Optionally read in definitions.
+     (cond
+      ((or elisp-autofmt-use-function-defs elisp-autofmt-use-default-override-defs)
+       (list
+        (concat
+         "--fmt-defs-dir="
+         (convert-standard-filename (expand-file-name elisp-autofmt-cache-directory)))
+        (concat
+         "--fmt-defs="
+         (mapconcat #'identity
+                    (let ((override-defs
+                           (cond
+                            (elisp-autofmt-use-default-override-defs
+                             (list (concat elisp-autofmt--base ".overrides.json")))
+                            (t
+                             (list)))))
+                      ;; Later files override earlier ones, so the
+                      ;; bundled overrides sit directly after the
+                      ;; built-in definitions they adjust - the
+                      ;; first entry, see
+                      ;; `elisp-autofmt--cache-api-cache-update'.
+                      ;; After everything they would win over the
+                      ;; user's own definitions instead.
+                      (cond
+                       (cache-defs
+                        (append (list (car cache-defs)) override-defs (cdr cache-defs)))
+                       (t
+                        override-defs)))
+                    path-separator))))
+      (t
+       (list))))))
+
+(defun elisp-autofmt--region-run (stdout-buffer fmt-region-range use-diff-range directory)
+  "Format the current buffer, writing the result to STDOUT-BUFFER.
+Argument DIRECTORY is where the definitions the buffer uses are searched for.
+See `elisp-autofmt--region-command' for FMT-REGION-RANGE and USE-DIFF-RANGE doc-strings.
+
+Return non-nil on success, otherwise the reason is messaged."
+  (declare (important-return-value t))
+  (let ((cache-defs
+         (and elisp-autofmt-use-function-defs (elisp-autofmt--cache-api-cache-update directory))))
+    (cond
+     ;; Definitions the buffer needs could not be provided, and formatting
+     ;; without them is not a lesser result, it collapses lines that depend on
+     ;; them. Leave it alone. Both this and using none at all are nil, so the
+     ;; setting has to be part of the test.
+     ;;
+     ;; Report every time, the cause above is only shown once and a buffer
+     ;; which quietly stops formatting is worse than a repeat.
+     ((and elisp-autofmt-use-function-defs (null cache-defs))
+      (message "elisp-autofmt: not formatted, definitions unavailable")
+      nil)
+     (t
+      (let ((command-with-args
+             (elisp-autofmt--region-command fmt-region-range use-diff-range cache-defs))
+            (process-environment (elisp-autofmt--python-env-prepend process-environment)))
+
+        (when elisp-autofmt-debug-extra-info
+          (message "elisp-autofmt: running piped process: %s"
+                   (mapconcat #'identity command-with-args " ")))
+
+        (pcase-let ((`(,exit-code . ,stderr-as-string)
+                     (elisp-autofmt--call-process
+                      "elisp-autofmt" command-with-args (current-buffer) stdout-buffer)))
+
+          ;; Calling the process is completed.
+          ;;
+          ;; The exit code decides this, not whether anything was written to the
+          ;; `stderr'. Advisory output (an unknown hint in a definitions file for
+          ;; e.g.) accompanies a perfectly good result, and discarding it left
+          ;; the buffer unformatted on every save with the formatter reporting
+          ;; success. Anything the caller must act on exits non-zero.
+          ;;
+          ;; The code for success is set by `--exit-code'.
+          (pcase (elisp-autofmt--call-status exit-code 2)
+            ('success
+             ;; The result is good, the output is advisory, still show it once.
+             (when stderr-as-string
+               (elisp-autofmt--message-once "elisp-autofmt: %s" stderr-as-string))
+             t)
+            ('failure
+             (cond
+              (stderr-as-string
+               (message "elisp-autofmt: error code %S, output\n%s" exit-code stderr-as-string))
+              (t
+               ;; A formatter killed outright (the OOM killer for e.g.) has no
+               ;; chance to say why and writes nothing, a buffer which quietly
+               ;; stops formatting is worse than a terse report.
+               (message "elisp-autofmt: error code %S, no output" exit-code)))
+             (when elisp-autofmt-debug-extra-info
+               (message "elisp-autofmt: Command %S failed with exit code %S!"
+                        command-with-args
+                        exit-code))
+             nil)
+            ('not-run
+             ;; The program could not run, this error will be from emacs (not multi-line)
+             (message "elisp-autofmt: %s" stderr-as-string)
+             nil))))))))
+
+;; Formatting the region, using the result.
+;;
+;; NOTE: widen over the replacement too, not only when formatting.
+;; `stdout-buffer' holds the whole formatted buffer, so replacing
+;; the accessible portion with it duplicates the text outside a
+;; narrowing restriction.
+
+(defun elisp-autofmt--region-apply (stdout-buffer is-interactive)
+  "Replace the whole buffer with STDOUT-BUFFER.
+Argument IS-INTERACTIVE is set when running interactively."
+  (declare (important-return-value nil))
+  (save-restriction
+    (widen)
+    (elisp-autofmt--replace-region-contents-wrapper
+     (point-min) (point-max) stdout-buffer is-interactive)))
+
+(defun elisp-autofmt--region-apply-range (stdout-buffer fmt-region-range is-interactive)
+  "Replace FMT-REGION-RANGE with the same text in STDOUT-BUFFER.
+Argument IS-INTERACTIVE is set when running interactively."
+  (declare (important-return-value nil))
+  (save-restriction
+    (widen)
+    (let ((changed
+           (elisp-autofmt--replace-buffer-contents-fmt-region
+            stdout-buffer (car fmt-region-range) (cdr fmt-region-range))))
+      ;; Even though only a small region changed, use logic that re-writes the buffer.
+      (when changed
+        (elisp-autofmt--region-apply stdout-buffer is-interactive))
+      (when is-interactive
+        (message "elisp-autofmt: %s"
+                 (cond
+                  (changed
+                   "reformat")
+                  (t
+                   "reformat (unnecessary)")))))))
+
+(defun elisp-autofmt--region-apply-diff-range (stdout-buffer is-interactive)
+  "Replace the range that changed with STDOUT-BUFFER, which begins with this range.
+Argument IS-INTERACTIVE is set when running interactively."
+  (declare (important-return-value nil))
+  (pcase-let ((`(,diff-range-beg . ,diff-range-end)
+               (with-current-buffer stdout-buffer
+                 (goto-char (point-min))
+                 ;; Read the first line, then remove it.
+                 (let ((header-eol (pos-eol)))
+                   (prog1 (read (buffer-substring (point-min) header-eol))
+                     (delete-region (point-min) (1+ header-eol)))))))
+    (unless (and (eq -1 diff-range-beg) (eq -1 diff-range-end))
+      (save-restriction
+        (widen)
+        (elisp-autofmt--replace-region-contents-wrapper
+         diff-range-beg diff-range-end stdout-buffer is-interactive)))))
+
 (defun elisp-autofmt--region-impl
     (stdout-buffer fmt-region-range to-file is-interactive &optional assume-file-name)
   "Auto format the current region using temporary STDOUT-BUFFER.
 Optional argument ASSUME-FILE-NAME overrides the file name used for this buffer.
 
 Argument FMT-REGION-RANGE optionally defines a region to format.
-Argument TO-FILE writes to the file directly, without updating the buffer.
+Argument TO-FILE is the file to write to, without updating the buffer, or nil.
 Argument IS-INTERACTIVE is set when running interactively.
 
 Return non-nil once the formatted result has been written, nil when the
@@ -1694,228 +1914,32 @@ written, callers use this to know the text is not the unformatted input."
   ;; Everything reported below is per format, see `elisp-autofmt--message-once'.
   (elisp-autofmt--message-once-begin)
 
-  ;; Cache files.
-  (let ((cache-defs
-         (cond
-          (elisp-autofmt-use-function-defs
-           (elisp-autofmt--cache-api-cache-update
-            (cond
-             (assume-file-name
-              (file-name-directory assume-file-name))
-             (t
-              ;; In this case, any relative path references
-              ;; from a buffer without a path, uses the default directory.
-              ;; In practice it seems unlikely the kinds of buffers that aren't backed
-              ;; by a file would reference relative tags, nevertheless, there is no need
-              ;; for this operation to fail with an error, see #2.
-              default-directory))))
-          (t
-           nil))))
-    (cond
-     ;; Definitions the buffer needs could not be provided, and formatting
-     ;; without them is not a lesser result, it collapses lines that depend on
-     ;; them. Leave it alone. Both this and using none at all are nil, so the
-     ;; setting has to be part of the test.
-     ;;
-     ;; Report every time, the cause above is only shown once and a buffer
-     ;; which quietly stops formatting is worse than a repeat.
-     ((and elisp-autofmt-use-function-defs (null cache-defs))
-      (message "elisp-autofmt: not formatted, definitions unavailable")
-      nil)
-     (t
-      (let* ((use-diff-range
-              (and elisp-autofmt-use-diff-range (null fmt-region-range) (null to-file)))
-             (proc-id "elisp-autofmt")
-
-             ;; Optionally
-             (line-range
-              (cond
-               (fmt-region-range
-                ;; Widen, these lines index into the buffer as sent,
-                ;; which is never narrowed, see `elisp-autofmt--call-process'.
-                (save-restriction
-                  (widen)
-                  (let* ((line-beg
-                          (1+ (elisp-autofmt--simple-count-lines
-                               (point-min) (car fmt-region-range))))
-                         (line-end
-                          (+ line-beg
-                             (elisp-autofmt--simple-count-lines
-                              (car fmt-region-range) (cdr fmt-region-range)))))
-                    (cons line-beg line-end))))
-               (t
-                (cons 0 0))))
-
-             (command-with-args
-              (append
-               ;; Python command.
-               (elisp-autofmt--python-commands-or-empty)
-               ;; Main command.
-               (list
-                elisp-autofmt--bin
-                ;; No messages.
-                "--quiet"
-                ;; Don't use the file, use the stdin instead.
-                "--stdin"
-                ;; Use the standard output.
-                "--stdout")
-               (cond
-                (use-diff-range
-                 (list "--use-diff-range"))
-                (t
-                 (list)))
-               (list
-                ;; Follow the 'fill-column' setting.
-                (format "--fmt-fill-column=%d" fill-column)
-                (format "--fmt-empty-lines=%d" elisp-autofmt-empty-line-max)
-                ;; Range is optional, 0:0 is default for the full range.
-                (format "--fmt-line-range=%d:%d" (car line-range) (cdr line-range))
-                (format "--fmt-style=%s" (symbol-name elisp-autofmt-style))
-                (format "--fmt-quoted=%d" (elisp-autofmt--bool-as-int elisp-autofmt-format-quoted))
-
-                (format "--parallel-jobs=%d"
-                        (cond
-                         ((<= (cond
-                               (fmt-region-range
-                                (- (cdr fmt-region-range) (car fmt-region-range)))
-                               (t
-                                (buffer-size)))
-                              elisp-autofmt-parallel-threshold)
-                          -1)
-                         (t
-                          elisp-autofmt-parallel-jobs)))
-
-                ;; Not 0 or 1.
-                "--exit-code=2")
-
-               ;; Optionally read in definitions.
-               (cond
-                ((or elisp-autofmt-use-function-defs elisp-autofmt-use-default-override-defs)
-                 (list
-                  (concat
-                   "--fmt-defs-dir="
-                   (convert-standard-filename (expand-file-name elisp-autofmt-cache-directory)))
-                  (concat
-                   "--fmt-defs="
-                   (mapconcat #'identity
-                              (let ((override-defs
-                                     (cond
-                                      (elisp-autofmt-use-default-override-defs
-                                       (list (concat elisp-autofmt--base ".overrides.json")))
-                                      (t
-                                       (list)))))
-                                ;; Later files override earlier ones, so the
-                                ;; bundled overrides sit directly after the
-                                ;; built-in definitions they adjust - the
-                                ;; first entry, see
-                                ;; `elisp-autofmt--cache-api-cache-update'.
-                                ;; After everything they would win over the
-                                ;; user's own definitions instead.
-                                (cond
-                                 (cache-defs
-                                  (append (list (car cache-defs)) override-defs (cdr cache-defs)))
-                                 (t
-                                  override-defs)))
-                              path-separator))))
-                (t
-                 (list)))))
-             (process-environment (elisp-autofmt--python-env-prepend process-environment)))
-
-        (when elisp-autofmt-debug-extra-info
-          (message "elisp-autofmt: running piped process: %s"
-                   (mapconcat #'identity command-with-args " ")))
-
-        (pcase-let ((`(,exit-code . ,stderr-as-string)
-                     (elisp-autofmt--call-process
-                      proc-id command-with-args (current-buffer) stdout-buffer)))
-
-          ;; Calling the process is completed.
-          ;;
-          ;; The exit code decides this, not whether anything was written to the
-          ;; `stderr'. Advisory output (an unknown hint in a definitions file for
-          ;; e.g.) accompanies a perfectly good result, and discarding it left
-          ;; the buffer unformatted on every save with the formatter reporting
-          ;; success. Anything the caller must act on exits non-zero.
-          (cond
-           ((null (eq exit-code 2))
-            (cond
-             (stderr-as-string
-              (cond
-               (exit-code
-                (message "elisp-autofmt: error code %S, output\n%s" exit-code stderr-as-string))
-               (t
-                ;; The program could not run, this error will be from emacs (not multi-line)
-                (message "elisp-autofmt: %s" stderr-as-string))))
-             (exit-code
-              ;; A formatter killed outright (the OOM killer for e.g.) has no
-              ;; chance to say why and writes nothing, which took the silent
-              ;; branch - and a buffer which quietly stops formatting is
-              ;; worse than a terse report.
-              (message "elisp-autofmt: error code %S, no output" exit-code)))
-
-            ;; A command that could not run has no exit code to report,
-            ;; the reason was messaged above, see `elisp-autofmt--call-process'.
-            (when (and elisp-autofmt-debug-extra-info exit-code)
-              (message "elisp-autofmt: Command %S failed with exit code %S!"
-                       command-with-args
-                       exit-code))
-            nil)
-           (t
-            ;; The result is good, the output is advisory, still show it once.
-            (when stderr-as-string
-              (elisp-autofmt--message-once "elisp-autofmt: %s" stderr-as-string))
-            (cond
-             (to-file
-              (with-current-buffer stdout-buffer
-                (write-region (point-min) (point-max) assume-file-name)))
-             (fmt-region-range
-              ;; Widen over the replacement too, not only the region calculation.
-              ;; `stdout-buffer' holds the whole formatted buffer, so replacing
-              ;; the accessible portion with it duplicates the text outside a
-              ;; narrowing restriction.
-              (save-restriction
-                (widen)
-                (let ((changed
-                       (elisp-autofmt--replace-buffer-contents-fmt-region
-                        stdout-buffer (car fmt-region-range) (cdr fmt-region-range))))
-                  ;; Even though only a small region changed, use logic that re-writes the buffer.
-                  (when changed
-                    (elisp-autofmt--replace-region-contents-wrapper
-                     (point-min) (point-max) stdout-buffer is-interactive))
-                  (when is-interactive
-                    (message "elisp-autofmt: %s"
-                             (cond
-                              (changed
-                               "reformat")
-                              (t
-                               "reformat (unnecessary)")))))))
-             (use-diff-range
-              (let ((diff-range-beg nil)
-                    (diff-range-end nil))
-                (with-current-buffer stdout-buffer
-                  (goto-char (point-min))
-                  ;; Read the first line, then remove it.
-                  (let* ((header-eol (pos-eol))
-                         (header (read (buffer-substring (point-min) header-eol))))
-                    (setq diff-range-beg (car header))
-                    (setq diff-range-end (cdr header))
-                    (delete-region (point-min) (1+ header-eol))))
-                (unless (and (eq -1 diff-range-beg) (eq -1 diff-range-end))
-                  (save-restriction
-                    (widen)
-                    (elisp-autofmt--replace-region-contents-wrapper
-                     diff-range-beg diff-range-end stdout-buffer is-interactive)))))
-             (t
-              (save-restriction
-                (widen)
-                (elisp-autofmt--replace-region-contents-wrapper
-                 (point-min) (point-max) stdout-buffer is-interactive))))
-            ;; Every branch above reached the formatted result, report that
-            ;; instead of whatever the last call in each happens to return.
-            ;; `write-region' returns nil, so did an already formatted buffer
-            ;; under `elisp-autofmt-use-diff-range', which callers acting on
-            ;; this took for a failure, see `elisp-autofmt-buffer-to-file'.
-            t))))))))
+  (let ((use-diff-range (and elisp-autofmt-use-diff-range (null fmt-region-range) (null to-file)))
+        (directory
+         (or (and assume-file-name (file-name-directory assume-file-name))
+             ;; In this case, any relative path references
+             ;; from a buffer without a path, uses the default directory.
+             ;; In practice it seems unlikely the kinds of buffers that aren't backed
+             ;; by a file would reference relative tags, nevertheless, there is no need
+             ;; for this operation to fail with an error, see #2.
+             default-directory)))
+    (when (elisp-autofmt--region-run stdout-buffer fmt-region-range use-diff-range directory)
+      (cond
+       (to-file
+        (with-current-buffer stdout-buffer
+          (write-region (point-min) (point-max) to-file)))
+       (fmt-region-range
+        (elisp-autofmt--region-apply-range stdout-buffer fmt-region-range is-interactive))
+       (use-diff-range
+        (elisp-autofmt--region-apply-diff-range stdout-buffer is-interactive))
+       (t
+        (elisp-autofmt--region-apply stdout-buffer is-interactive)))
+      ;; Every branch above reached the formatted result, report that
+      ;; instead of whatever the last call in each happens to return.
+      ;; `write-region' returns nil, so did an already formatted buffer
+      ;; under `elisp-autofmt-use-diff-range', which callers acting on
+      ;; this took for a failure, see `elisp-autofmt-buffer-to-file'.
+      t)))
 
 (defun elisp-autofmt--region (fmt-region-range to-file is-interactive &optional assume-file-name)
   "Auto format the current buffer in FMT-REGION-RANGE.
@@ -1977,7 +2001,7 @@ non-zero so the caller doesn't take the unformatted text for a result."
   (declare (important-return-value nil))
   (unless buffer-file-name
     (error "A buffer with a valid file-name expected!"))
-  (unless (elisp-autofmt--buffer-impl (current-buffer) nil t nil)
+  (unless (elisp-autofmt--buffer-impl (current-buffer) nil buffer-file-name nil)
     (error "elisp-autofmt: unable to format %s!" buffer-file-name)))
 
 ;;;###autoload
@@ -2018,7 +2042,8 @@ otherwise format the surrounding S-expression."
       (elisp-autofmt-region (region-beginning) (region-end) is-interactive))
      (t
       (let ((fmt-region-range (elisp-autofmt--s-expr-range-around-pos-dwim (point))))
-        (unless fmt-region-range
+        ;; The end is nil for un-matched brackets.
+        (unless (cdr fmt-region-range)
           (user-error "Unable to find surrounding brackets!"))
         (elisp-autofmt-region (car fmt-region-range) (cdr fmt-region-range) is-interactive))))))
 
