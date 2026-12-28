@@ -254,6 +254,26 @@ class ProposalsTest(RepliesTestCase):
             ["P1", "P2"],
         )
 
+    def test_unreadable_batch_is_refused_and_preserved(self):
+        """A damaged batch must be identified before any proposal is appended."""
+        reply = self.reply("r.json", {"proposed_findings": [PROPOSAL]})
+        batch = self.path("batch-2.jsonl")
+        cases = (
+            (b"# Code Review: x\n", "not JSON Lines"),
+            (b"[" * 1_000_000 + b"\n", "not JSON Lines"),  # Past any C stack limit
+            (b"1" * 5000 + b"x\n", "not JSON Lines"),
+            (b"\xff\n", "not UTF-8 text"),
+        )
+        for content, reason in cases:
+            with self.subTest(reason=reason, size=len(content)):
+                batch.write_bytes(content)
+                result = self.run_script("proposals", self.prefix, "2", reply)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                expected = f"refused: {batch} is unreadable: {reason}\n"
+                self.assertEqual(result.stdout, expected)
+                self.assertEqual(result.stderr, "")
+                self.assertEqual(batch.read_bytes(), content)
+
     def test_multi_line_parts_keep_the_report_layout(self):
         """A proposal renders its title and fields as a kept finding does."""
         wrapped = {**PROPOSAL, "title": "Helper\nname", "observation": "a\n- b"}

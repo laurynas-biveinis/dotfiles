@@ -46,8 +46,23 @@ def review_text(path, size=-1):
         return read_regular_text(path, size)
     except FileNotFoundError:
         return None
+    except UnicodeDecodeError:
+        raise Refusal(f"{path} is unreadable: not UTF-8 text") from None
     except OSError as error:
         raise Refusal(f"{path} is unreadable: {error.strerror or error}") from None
+
+
+def optional_text(path):
+    """Return a file's text, or "" when it does not exist."""
+    return review_text(path) or ""
+
+
+def required_text(path):
+    """Return the text of a file the orchestrator must have written."""
+    text = review_text(path)
+    if text is None:
+        raise Refusal(f"{path} is missing")
+    return text
 
 
 @contextmanager

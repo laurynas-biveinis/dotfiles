@@ -44,6 +44,8 @@ from review_files import (  # noqa: E402, RUF100  # pylint: disable=wrong-import
     Refusal,
     confined,
     confined_prefix,
+    optional_text,
+    required_text,
     review_text,
     state_file,
     write_whole,
@@ -272,7 +274,14 @@ def read_records(path):
     # LF only: json.dumps escapes LF and CR, but not U+2028 and the like, which
     # splitlines() would also split at.
     lines = optional_text(path).split("\n")
-    return [json.loads(line) for line in lines if line.strip()]
+    try:
+        records = [json.loads(line) for line in lines if line.strip()]
+    except (ValueError, RecursionError):
+        # Integer and nesting limits can be hit before a syntax error.
+        raise Refusal(f"{path} is unreadable: not JSON Lines") from None
+    if not all(isinstance(record, dict) for record in records):
+        raise Refusal(f"{path} is unreadable: not JSON objects")
+    return records
 
 
 def append_records(path, records):
@@ -823,19 +832,6 @@ def report_header(args):
         PROVENANCE_NOTE,
     ]
     return pieces + ([MERGE_NOTES[args.merge]] if args.merge else [])
-
-
-def optional_text(path):
-    """Return a file's text, or "" when it does not exist."""
-    return review_text(path) or ""
-
-
-def required_text(path):
-    """Return the text of a file the orchestrator must have written."""
-    text = review_text(path)
-    if text is None:
-        raise Refusal(f"{path} is missing")
-    return text
 
 
 def logged_limitations(prefix):

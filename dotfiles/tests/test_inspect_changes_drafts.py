@@ -385,6 +385,21 @@ class DraftWriteTest(DraftCase):
             args = ("draft-write", self.prefix, "1", *source)
             self.assert_refused(args, {selected: refused}, "draft-1.jsonl")
 
+    def test_non_object_record_is_refused_and_preserved(self):
+        """Other JSON on a line is damage, neither a crash nor a verdict."""
+        reply = self.reply("r.json", {"findings": [FINDING]})
+        args = ("draft-write", self.prefix, "1", "--reply", reply, "R1-001")
+        # draft-write reads the verdicts first, so damage the draft before them.
+        for name in ("draft-1.jsonl", "verdicts-1.jsonl"):
+            with self.subTest(name=name):
+                damaged = self.path(name)
+                damaged.write_bytes(b"[]\n")
+                result = self.run_script(*args)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                expected = f"refused: {damaged} is unreadable: not JSON objects\n"
+                self.assertEqual(result.stdout, expected)
+                self.assertEqual(damaged.read_bytes(), b"[]\n")
+
 
 if __name__ == "__main__":
     unittest.main()
