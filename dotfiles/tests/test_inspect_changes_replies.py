@@ -155,23 +155,30 @@ class ConfinementTest(RepliesTestCase):
         self.assertFalse(self.path("verdicts-1.jsonl").exists())
 
     def test_link_leading_outside_is_refused_and_preserved(self):
-        """The refusal precedes parsing and escapes line breaks in the target."""
+        """The refusal precedes parsing and quotes only a target with line breaks."""
         outside = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, outside)
-        target = outside / "batch\npart.jsonl"
-        target.write_text("not a record\n", encoding="utf-8")
-        link = self.path("batch-2.jsonl")
-        link.symlink_to(target)
         reply = self.reply("r.json", {"proposed_findings": [PROPOSAL]})
-        result = self.run_script("proposals", self.prefix, "2", reply)
-        self.assertEqual(result.returncode, 2, result.stderr)
-        self.assertEqual(
-            result.stdout,
-            f"refused: {link} resolves to '{outside.resolve()}/batch\\npart.jsonl', "
-            "outside /tmp/inspect-changes-*\n",
+        link = self.path("batch-2.jsonl")
+        cases = (
+            ("batch.jsonl", f"{outside.resolve()}/batch.jsonl"),
+            ("batch\npart.jsonl", f"'{outside.resolve()}/batch\\npart.jsonl'"),
         )
-        self.assertEqual(link.readlink(), target)
-        self.assertEqual(target.read_text(encoding="utf-8"), "not a record\n")
+        for name, shown in cases:
+            with self.subTest(name=name):
+                target = outside / name
+                target.write_text("not a record\n", encoding="utf-8")
+                link.unlink(missing_ok=True)
+                link.symlink_to(target)
+                result = self.run_script("proposals", self.prefix, "2", reply)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertEqual(
+                    result.stdout,
+                    f"refused: {link} resolves to {shown}, "
+                    "outside /tmp/inspect-changes-*\n",
+                )
+                self.assertEqual(link.readlink(), target)
+                self.assertEqual(target.read_text(encoding="utf-8"), "not a record\n")
 
     def test_no_bytecode_is_written(self):
         """The script runs from the dotfiles tree, which a review must not write."""

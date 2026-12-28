@@ -1,6 +1,8 @@
 """Tests for the inspect-changes script's verify-record command."""
 
 import contextlib
+import errno
+import os
 import shutil
 import subprocess
 import sys
@@ -73,6 +75,21 @@ class VerifyRecordTest(VerifyRecordCase):
             "R1-001",
             self.reply("keep.json", {"verdict": VERDICT}),
         )
+
+    def test_unwritable_verdict_link_target_stays_on_one_line(self):
+        """A newline in the target is escaped and the link survives."""
+        target = self.dir / "copy\npart"
+        target.mkdir()
+        link = self.path("verdict-R1-001.json")
+        link.symlink_to(target)
+        result = self.verify({"verdict": VERDICT})
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(
+            result.stdout,
+            f"refused: '{self.dir.resolve()}/copy\\npart' is unwritable: "
+            f"{os.strerror(errno.EISDIR)}\n",
+        )
+        self.assertEqual(link.readlink(), target)
 
     def test_drop_verdict_reports_its_reason(self):
         """A drop needs no keep fields and reports why it dropped."""

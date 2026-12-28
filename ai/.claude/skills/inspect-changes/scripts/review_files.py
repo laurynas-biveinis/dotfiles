@@ -21,6 +21,12 @@ class Refusal(Exception):
     """A request that would break the review files' invariants."""
 
 
+def one_line(path):
+    """Quote a path only if needed: a symlink target can hold line breaks."""
+    text = str(path)
+    return text if text.isprintable() else repr(text)
+
+
 def open_nonblocking(path, flags):
     """Allow the reader to check the file type without waiting for a FIFO writer."""
     return os.open(path, flags | os.O_NONBLOCK)
@@ -63,7 +69,7 @@ def write_whole(target, text):
                 stream.write(text)
             os.replace(temporary, target)
     except OSError as error:
-        raise Refusal(f"{target} is unwritable: {error.strerror}") from None
+        raise Refusal(f"{one_line(target)} is unwritable: {error.strerror}") from None
 
 
 def write_target(path):
@@ -95,8 +101,7 @@ def confined(path):
     except OSError as error:
         raise Refusal(f"{path} is unwritable: {error.strerror}") from None
     if not in_review_files(resolved):
-        # A symlink target can contain line breaks, but a refusal is one line.
-        raise Refusal(f"{path} resolves to {str(resolved)!r}, {OUTSIDE}")
+        raise Refusal(f"{path} resolves to {one_line(resolved)}, {OUTSIDE}")
     return resolved
 
 
