@@ -138,26 +138,38 @@ class ConfinementTest(RepliesTestCase):
         self.put_records("draft-1.jsonl", [FINDING])
         reply = self.reply("r.json", {"verdict": VERDICT})
         cases = (
-            (
-                "batch-2.jsonl",
-                ("proposals", self.prefix, "2", reply),
-                f"is unreadable: {os.strerror(errno.ELOOP)}",
-            ),
-            (
-                "verdict-R1-001.json",
-                ("verify-record", self.prefix, "R1-001", reply),
-                f"is unwritable: {os.strerror(errno.ELOOP)}",
-            ),
+            ("batch-2.jsonl", ("proposals", self.prefix, "2", reply)),
+            ("verdict-R1-001.json", ("verify-record", self.prefix, "R1-001", reply)),
         )
-        for suffix, command, reason in cases:
+        for suffix, command in cases:
             with self.subTest(suffix=suffix):
                 path = self.path(suffix)
                 path.symlink_to(path.name)
                 result = self.run_script(*command)
                 self.assertEqual(result.returncode, 2, result.stderr)
-                self.assertEqual(result.stdout, f"refused: {path} {reason}\n")
+                self.assertEqual(
+                    result.stdout,
+                    f"refused: {path} is unwritable: {os.strerror(errno.ELOOP)}\n",
+                )
                 self.assertEqual(path.readlink(), Path(path.name))
         self.assertFalse(self.path("verdicts-1.jsonl").exists())
+
+    def test_link_leading_outside_is_refused_and_preserved(self):
+        """The refusal precedes parsing: the target need not hold review records."""
+        outside = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, outside)
+        target = outside / "batch.jsonl"
+        target.write_text("not a record\n", encoding="utf-8")
+        link = self.path("batch-2.jsonl")
+        link.symlink_to(target)
+        reply = self.reply("r.json", {"proposed_findings": [PROPOSAL]})
+        result = self.run_script("proposals", self.prefix, "2", reply)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(
+            result.stdout, f"refused: {link} is outside /tmp/inspect-changes-*\n"
+        )
+        self.assertEqual(link.readlink(), target)
+        self.assertEqual(target.read_text(encoding="utf-8"), "not a record\n")
 
     def test_no_bytecode_is_written(self):
         """The script runs from the dotfiles tree, which a review must not write."""

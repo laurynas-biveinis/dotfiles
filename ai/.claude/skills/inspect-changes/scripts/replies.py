@@ -266,6 +266,9 @@ def draft_check(args):
 
 def read_records(path):
     """Return a JSON Lines review file's records, or none for a new file."""
+    # Refuse a link leading outside before parsing a target that may hold anything.
+    # Read the path as given, so that an unreadable file is reported by that name.
+    confined(path)
     # LF only: json.dumps escapes LF and CR, but not U+2028 and the like, which
     # splitlines() would also split at.
     lines = optional_text(path).split("\n")
